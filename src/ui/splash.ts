@@ -201,6 +201,43 @@ const CONTROLS_BODY: readonly Block[] = [
       'whole project — post the picture and anyone can load what made it',
   ],
   DIVIDER,
+  'Gamepad controls',
+  // **NAMED BY POSITION, WITH THE SWITCH LETTERS IN BRACKETS.** The bindings
+  // are keyed on the physical thumb position, because a Switch pad and an Xbox
+  // pad print their letters in opposite arrangements -- index 0 is Switch B and
+  // Xbox A. Naming only one family's letters would be wrong on the other, and
+  // naming only positions would be unreadable for someone holding a pad with
+  // letters on it. See `gamepadMap.ts` for the full explanation.
+  'Connect a controller and press any button. Face buttons are named by ' +
+    'position, since the letters differ between controllers — the Switch ' +
+    'letter is given in brackets.',
+  [
+    'Left stick: pan camera',
+    'Left/Right trigger: zoom out/in',
+    'Left/Right bumper: cycle the 1 / 4 / 16 cohort grid layouts',
+    'Right stick up/down: raise and lower Mutation Scale',
+  ],
+  [
+    'D-pad up: generate children from the selected cohort',
+    'D-pad down: deselect the current cohort, or undo when nothing is selected',
+    'D-pad left/right: select previous/next cohort',
+  ],
+  [
+    'Bottom face button (B): set project checkpoint',
+    'Right face button (A): toggle pause',
+    'Left face button (Y): reset simulation',
+    'Top face button (X): reroll mutations',
+    'Select: randomize particle behavior',
+    'Start: open the gamepad menu',
+  ],
+  'In the gamepad menu, D-pad left/right switches between Files and ' +
+    'Checkpoints and up/down moves the highlight — the highlighted entry is ' +
+    'previewed live, so you can audition it before committing. The bottom or ' +
+    'right face button loads it; Start or either upper face button closes the ' +
+    'menu and puts back what you were looking at. The sticks and triggers keep ' +
+    'working while the menu is open, so you can move the camera around a ' +
+    'preview.',
+  DIVIDER,
   'Mouse controls',
   'Tool: Select',
   'See something you like? Click on a particle to select its cohort: all the ' +
@@ -223,6 +260,7 @@ const CONTROLS_BODY: readonly Block[] = [
 const SUBHEADINGS: ReadonlySet<string> = new Set([
   'Basics:',
   'Keyboard controls',
+  'Gamepad controls',
   'Mouse controls',
   'Tool: Select',
   'Tool: Shove',

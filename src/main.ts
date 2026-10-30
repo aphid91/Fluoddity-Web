@@ -53,6 +53,9 @@ import { BLOOM_MIN_WORLD_SIZE, type Rung } from './calibration/progression.ts';
 import { MAX_PROBES as AUTO_PROBES } from './perf/rateSearch.ts';
 import { ALWAYS_CALIBRATE } from './orchestrator/featureFlags.ts';
 import { bindInput } from './ui/inputBinding.ts';
+import { bindGamepad } from './ui/gamepadBinding.ts';
+import { GamepadMenu } from './ui/gamepadMenu.ts';
+import type { Status } from './orchestrator/commands.ts';
 import { LEFT_BUTTON } from './ui/inputTracker.ts';
 import { isCalibrated, loadPreferences } from './prefs/preferences.ts';
 import { detectMobile, mobileModeFromValue, resolveMobile } from './ui/mobile.ts';
@@ -752,6 +755,48 @@ async function start(): Promise<void> {
       })
     : null;
 
+  // --- gamepad ---------------------------------------------------------------
+  //
+  // Last frame's `Status`, for the gamepad's analog and conditional bindings.
+  //
+  // **A FIELD RATHER THAN A `status()` CALL, because that method DRAINS the
+  // pending notice** -- see the `mouseMode` note on `bindTouch` above, where
+  // reading it per event swallowed every toast. The frame loop computes one
+  // `Status` per frame as `frameStatus` and assigns it here, so the pad reads
+  // exactly what the panel was shown. Null until the first frame lands, which
+  // every reader of it handles.
+  let lastStatus: Status | null = null;
+  //
+  // **THE MIRROR IMAGE OF `touch` ABOVE: desktop layout only.** On touch this
+  // stays null and not one of its listeners is installed. The reason is not
+  // merely that phones lack gamepads -- the bindings reach for controls the
+  // touch layout moves or drops (the mutation slider's CSS, the menu bar's
+  // bottom sheets, the grid buttons' geometry), and teaching every binding two
+  // layouts would be a second input model inside files that already carry two.
+  //
+  // ADDITIVE, exactly like the touch path and without its hazard: the Gamepad
+  // API delivers no DOM events at all, so there is nothing for the mouse or
+  // keyboard listeners to receive twice and no registration order to get right.
+  // A pad and a keyboard can be used in the same breath.
+  //
+  // `lastStatus` is the frame loop's own `Status`, handed over rather than
+  // re-read. **`orchestrator.status()` DRAINS THE PENDING NOTICE**, so calling
+  // it from a gamepad callback would eat toasts before `Panel.refresh` could
+  // show them -- the same trap `mouseMode` above documents for `bindTouch`.
+  const gamepadMenu = mobile ? null : new GamepadMenu({
+    send: (command) => orchestrator.dispatch(command),
+  });
+  const gamepad =
+    gamepadMenu === null
+      ? null
+      : bindGamepad({
+          dispatch: (command) => orchestrator.dispatch(command),
+          camera: () => orchestrator.cameraState,
+          canvasSize: () => orchestrator.canvasDimensions,
+          status: () => lastStatus,
+          menu: gamepadMenu,
+        });
+
   // --- first-run calibration -------------------------------------------------
   //
   // A new visitor otherwise gets `worldSize: 1.0, physicsSteps: 30` regardless
@@ -1031,6 +1076,16 @@ async function start(): Promise<void> {
     // the clock. Null on the desktop, where there is no touch binding at all.
     touch?.pump(now);
 
+    // The gamepad's only clock, for the reason the touch pump above needs one:
+    // the Gamepad API delivers no events, so a held stick fires nothing and the
+    // pad has to be ASKED. Takes `dt` rather than `now` because every gamepad
+    // rate is per-second -- see the `gamepadMap` header.
+    //
+    // BEFORE `freeze`/`orchestrator.frame`, so a camera pan or a command from
+    // the pad lands in the same frame it was read, exactly as the keyboard's
+    // does. Null on touch.
+    gamepad?.pump(dt);
+
     // Frozen ONCE and handed to both, so the panel's readout and the physics
     // cannot disagree about where the mouse was -- which is the whole reason
     // `InputState` is rebuilt per frame rather than polled.
@@ -1098,6 +1153,17 @@ async function start(): Promise<void> {
       band: band.band,
       readout: band.readout,
     });
+
+    // The pad's two readers of `Status`, both fed THIS frame's value rather
+    // than calling `status()` again -- that method drains the pending notice,
+    // and a second call would eat the toast the panel just rendered.
+    //
+    // `refresh` is what applies the highlight's preview, and it is per-frame
+    // for the reason `PreviewSession.sync` documents: reconciling once per
+    // frame makes a highlight moved two rows one apply rather than an apply and
+    // a restore, which would flicker the config back on every row crossed.
+    lastStatus = frameStatus;
+    gamepadMenu?.refresh(frameStatus);
 
     if (overlay !== null) {
       const d = orchestrator.diagnostics;

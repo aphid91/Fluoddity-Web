@@ -249,8 +249,27 @@ export type ViewPrefField = (typeof VIEW_PREF_FIELDS)[number];
  * A token rather than two separate commands because `prePreviewProject` has to
  * know WHICH surface a committed load should record against -- with two
  * independent fields it would have to guess.
+ *
+ * ## The gamepad menu adds two more, and needed its own rather than sharing
+ *
+ * `gamepadMenu.ts` browses the SAME two collections with the same
+ * `PreviewSession` contract, and reusing `load`/`checkpoint` for it looked
+ * harmless because it is hard to drive a pad and a mouse at the same instant.
+ * It is exactly the bug this token exists to prevent: the gamepad menu holds
+ * BOTH its sessions open for as long as it is up (it has to -- the pane can be
+ * switched at any time, and a pane with no snapshot behind it would leave a
+ * preview applied as though committed), so a File menu opened with the mouse
+ * while the pad menu is up would overwrite a snapshot that is still owed a
+ * restore. The wrong state then comes back when one of them closes.
+ *
+ * Four tokens make that structural instead of a matter of how fast the user is.
  */
-export const PREVIEW_SURFACES = ['load', 'checkpoint'] as const;
+export const PREVIEW_SURFACES = [
+  'load',
+  'checkpoint',
+  'gamepadLoad',
+  'gamepadCheckpoint',
+] as const;
 export type PreviewSurface = (typeof PREVIEW_SURFACES)[number];
 
 /**
