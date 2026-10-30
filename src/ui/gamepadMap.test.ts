@@ -26,6 +26,8 @@ import {
   BUTTON_THRESHOLD,
   ButtonEdges,
   GRID_CYCLE,
+  MENU_SCROLL_ROWS_PER_SECOND,
+  MenuScroll,
   STICK_DEADZONE,
   applyStickDeadzone,
   applyTriggerDeadzone,
@@ -174,7 +176,103 @@ test('reset makes the next poll report, not adopt', () => {
   assert.deepEqual([...edges.pressedSince([2])], [2]);
 });
 
-// --- 5. the pressed-button threshold --------------------------------------
+// --- 5. the menu scroll accumulator ---------------------------------------
+
+test('a sub-row frame scrolls nothing but banks its fraction', () => {
+  // THE FAILURE THIS CLASS EXISTS FOR. At 12 rows/second a 60fps frame earns
+  // 0.2 of a row: rounding per frame gives 0 forever, and ceiling gives 12x
+  // too many. The fraction has to be banked and spent.
+  const scroll = new MenuScroll();
+  assert.equal(scroll.step(1, 1 / 60), 0);
+  assert.equal(scroll.step(1, 1 / 60), 0);
+  assert.equal(scroll.step(1, 1 / 60), 0);
+  assert.equal(scroll.step(1, 1 / 60), 0);
+  // Five frames at 0.2 is exactly one row.
+  assert.equal(scroll.step(1, 1 / 60), 1);
+});
+
+test('a full second at full deflection spends the whole rate', () => {
+  const scroll = new MenuScroll();
+  assert.equal(scroll.step(1, 1), MENU_SCROLL_ROWS_PER_SECOND);
+});
+
+test('the scroll is frame-rate independent', () => {
+  // The same wall-clock second must move the same distance however it is
+  // sliced, or the list scrolls faster on a 144Hz monitor.
+  const slow = new MenuScroll();
+  let slowRows = 0;
+  for (let i = 0; i < 60; i += 1) slowRows += slow.step(1, 1 / 60);
+
+  const fast = new MenuScroll();
+  let fastRows = 0;
+  for (let i = 0; i < 144; i += 1) fastRows += fast.step(1, 1 / 144);
+
+  // THE REAL CLAIM: the two agree. A per-frame step rather than a rate would
+  // make the 144Hz run scroll 2.4x further, which no tolerance would hide.
+  assert.equal(slowRows, fastRows);
+  // Both within a row of the nominal rate; see the half-deflection test on why
+  // this is not an exact compare.
+  assert.ok(Math.abs(slowRows - MENU_SCROLL_ROWS_PER_SECOND) <= 1);
+});
+
+test('a negative axis scrolls up by whole rows', () => {
+  // `trunc` rather than `floor`, so the negative direction does not spend a row
+  // before it has earned one: the first four frames bank -0.8 and yield
+  // nothing, and the fifth completes the row.
+  const scroll = new MenuScroll();
+  let rows = 0;
+  for (let i = 0; i < 4; i += 1) rows += scroll.step(-1, 1 / 60);
+  assert.equal(rows, 0, 'should bank, not spend, before a whole row');
+  assert.equal(scroll.step(-1, 1 / 60), -1);
+});
+
+test('half deflection scrolls at half speed', () => {
+  // Analog speed, as asked -- not a fixed repeat rate with a threshold.
+  //
+  // **ASSERTED WITH A TOLERANCE, because `1/60` summed sixty times is
+  // 0.9999999999999998 rather than 1.** The accumulator is exact about what it
+  // banks, so the final row of a whole second can land one frame late. That is
+  // invisible at any real stick position and not worth carrying an epsilon in
+  // the implementation to hide -- but asserting the exact integer here would
+  // make this test a float-precision tripwire rather than a speed check.
+  const scroll = new MenuScroll();
+  let rows = 0;
+  for (let i = 0; i < 60; i += 1) rows += scroll.step(0.5, 1 / 60);
+  const expected = MENU_SCROLL_ROWS_PER_SECOND / 2;
+  assert.ok(
+    Math.abs(rows - expected) <= 1,
+    `expected about ${String(expected)} rows at half tilt, got ${String(rows)}`,
+  );
+  // And decisively slower than full tilt, which is the property being claimed.
+  assert.ok(rows < MENU_SCROLL_ROWS_PER_SECOND);
+});
+
+test('releasing the stick drops the bank', () => {
+  // Otherwise the next push starts part-way to a row and the first flick after
+  // a pause overshoots by one.
+  const scroll = new MenuScroll();
+  scroll.step(1, 1 / 60); // banks 0.2
+  assert.equal(scroll.step(0, 1 / 60), 0);
+  // A fresh push must need the full five frames again.
+  assert.equal(scroll.step(1, 1 / 60), 0);
+});
+
+test('a zero or negative dt scrolls nothing', () => {
+  // The first frame has dt 0 by contract (`inputState.ts`), and a paused or
+  // resumed loop can hand one over too.
+  const scroll = new MenuScroll();
+  assert.equal(scroll.step(1, 0), 0);
+  assert.equal(scroll.step(1, -1), 0);
+});
+
+test('reset forgets the banked fraction', () => {
+  const scroll = new MenuScroll();
+  scroll.step(1, 1 / 60);
+  scroll.reset();
+  assert.equal(scroll.step(1, 1 / 60), 0);
+});
+
+// --- 6. the pressed-button threshold --------------------------------------
 
 test('pressedButtons reads value against the threshold, not the pressed flag', () => {
   assert.deepEqual([...pressedButtons(pad([0, 5]))], [0, 5]);

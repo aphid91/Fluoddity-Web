@@ -61,6 +61,8 @@ export const TRIGGER_LEFT = 6;
 export const TRIGGER_RIGHT = 7;
 export const SELECT = 8;
 export const START = 9;
+/** Clicking the left stick in. `L3` on a PlayStation pad, `LS` on an Xbox one. */
+export const STICK_LEFT_CLICK = 10;
 export const DPAD_UP = 12;
 export const DPAD_DOWN = 13;
 export const DPAD_LEFT = 14;
@@ -152,6 +154,68 @@ export const ZOOM_TRIGGER_SCALE = 1;
  * the single most consequential control in the app.
  */
 export const MUTATION_PER_SECOND = 0.5;
+
+/**
+ * Right-stick scroll speed inside the gamepad menu, in ROWS PER SECOND at full
+ * deflection.
+ *
+ * Asked for as "a faster, continuous scroll of the list (like pressing up/down
+ * on the dpad over and over, but with analog speed)". 12 rows/second at full
+ * tilt crosses a 175-entry category in about fifteen seconds, and a half-tilt
+ * is a readable six rows a second.
+ *
+ * **THE FLOOR MATTERS AS MUCH AS THE CEILING.** Because the deadzone rescales
+ * to 0 at the threshold, a stick barely past it yields a fraction of a row per
+ * second -- so the scroll eases in rather than leaping, and a gentle push can
+ * still land on a single row. See `MenuScroll`, which banks the fraction.
+ */
+export const MENU_SCROLL_ROWS_PER_SECOND = 12;
+
+/**
+ * Turns a continuous stick deflection into whole row steps.
+ *
+ * **WHY THIS IS A CLASS AND NOT A MULTIPLY.** A list index is an integer, and
+ * at 12 rows/second a 60fps frame is worth 0.2 of a row -- so rounding each
+ * frame independently gives either zero (`Math.round(0.2)`) or twelve times too
+ * many (`Math.ceil`). Truncating per frame scrolls not at all. The fraction has
+ * to be BANKED across frames and spent when it reaches a whole row, which is
+ * the same accumulator a scroll-wheel-to-notches conversion needs.
+ *
+ * Pure, and the reason the scroll is testable without a pad or a clock.
+ */
+export class MenuScroll {
+  /** Unspent row fraction, always within (-1, 1). */
+  private carry = 0;
+
+  /**
+   * Whole rows to move this frame, given a deadzoned axis and a frame delta.
+   *
+   * Returns a signed integer, usually 0. `axis` is expected to have been
+   * through `applyStickDeadzone` already -- this does no thresholding, so a
+   * drifting stick passed in raw would scroll the list forever.
+   */
+  step(axis: number, dt: number): number {
+    if (axis === 0 || dt <= 0) {
+      // **RELEASING THE STICK DROPS THE BANK.** Keeping it would make the next
+      // push start part-way to a row, so the first flick after a pause would
+      // jump by one more row than it earned -- which reads as the list
+      // overshooting whenever you stop and start.
+      this.carry = 0;
+      return 0;
+    }
+    this.carry += axis * MENU_SCROLL_ROWS_PER_SECOND * dt;
+    // `trunc`, not `floor`: the carry is signed, and `floor(-0.4)` would spend
+    // a row the stick has not yet earned in the negative direction.
+    const rows = Math.trunc(this.carry);
+    this.carry -= rows;
+    return rows;
+  }
+
+  /** Forget the banked fraction. For a pane switch or a menu close. */
+  reset(): void {
+    this.carry = 0;
+  }
+}
 
 /**
  * The cohort counts the bumpers cycle through.

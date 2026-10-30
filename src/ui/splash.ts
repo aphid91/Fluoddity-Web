@@ -213,6 +213,7 @@ const CONTROLS_BODY: readonly Block[] = [
     'letter is given in brackets.',
   [
     'Left stick: pan camera',
+    'Click left stick: toggle cohort fences',
     'Left/Right trigger: zoom out/in',
     'Left/Right bumper: cycle the 1 / 4 / 16 cohort grid layouts',
     'Right stick up/down: raise and lower Mutation Scale',
@@ -226,15 +227,19 @@ const CONTROLS_BODY: readonly Block[] = [
     'Bottom face button (B): set project checkpoint',
     'Right face button (A): toggle pause',
     'Left face button (Y): reset simulation',
-    'Top face button (X): reroll mutations',
+    'Top face button (X): reroll mutations — or randomize behavior when the ' +
+      'behavior is generated and there are no mutations to reroll, so you can ' +
+      'press Select once and then keep using this button',
     'Select: randomize particle behavior',
     'Start: open the gamepad menu',
   ],
-  'In the gamepad menu, D-pad left/right switches between Files and ' +
-    'Checkpoints and up/down moves the highlight — the highlighted entry is ' +
-    'previewed live, so you can audition it before committing. The bottom or ' +
-    'right face button loads it; Start or either upper face button closes the ' +
-    'menu and puts back what you were looking at. The sticks and triggers keep ' +
+  'In the gamepad menu, the bumpers switch between Files and Checkpoints. ' +
+    'D-pad up/down moves the highlight and the right stick scrolls it ' +
+    'continuously at whatever speed you push it; D-pad left/right collapses ' +
+    'and expands the highlighted category. The highlighted entry is previewed ' +
+    'live, so you can audition it before committing. The bottom or right face ' +
+    'button loads it; Start or either upper face button closes the menu and ' +
+    'puts back what you were looking at. The left stick and triggers keep ' +
     'working while the menu is open, so you can move the camera around a ' +
     'preview.',
   DIVIDER,

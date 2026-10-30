@@ -56,6 +56,7 @@ import {
   PAN_STICK_SCALE,
   SELECT,
   START,
+  STICK_LEFT_CLICK,
   TRIGGER_LEFT,
   TRIGGER_RIGHT,
   ZOOM_PER_SECOND,
@@ -173,27 +174,39 @@ export function bindGamepad(opts: GamepadBindingOptions): {
 
       const pressed = pressedButtons(pad.buttons);
 
+      const menuOpen = opts.menu.isOpen;
+
       // ===================================================================
-      // THE MENU TAKES THE BUTTONS, AND THE ANALOG STICKS KEEP WORKING.
+      // THE MENU TAKES THE BUTTONS AND THE RIGHT STICK. THE REST STAYS LIVE.
       // ===================================================================
       //
-      // While the gamepad menu is open its highlight owns the dpad and the face
-      // buttons, so routing them to the simulation as well would make a single
-      // dpad press both move the highlight and step the cohort. The ANALOG
-      // bindings are deliberately NOT gated: the whole point of previewing a
-      // load under the highlight is to look at it, and being unable to pan or
-      // zoom the thing you are auditioning would defeat the preview. Asked for
-      // directly -- "we don't want some fullscreen thing blocking our
-      // previews".
-      applyAnalog(opts, pad, dt);
+      // While the menu is open its highlight owns the dpad, the bumpers and the
+      // face buttons, so routing them to the simulation as well would make a
+      // single dpad press both move the highlight and step the cohort.
+      //
+      // **THE RIGHT STICK IS NOW CLAIMED TOO**, because it scrolls the list --
+      // and it must therefore NOT also drag the mutation rate, or browsing a
+      // config list would quietly rewrite the most consequential value in the
+      // project. `applyAnalog` takes the flag rather than being skipped, since
+      // the LEFT stick and the TRIGGERS deliberately stay live: the whole point
+      // of previewing under the highlight is to look at it, and being unable to
+      // pan or zoom what you are auditioning would defeat the preview.
+      applyAnalog(opts, pad, dt, menuOpen);
 
       // `pressedSince` runs EXACTLY ONCE per poll either way, and that is why
       // it is hoisted out of the branch: it MUTATES the edge history, so
       // calling it on one path and not the other -- or twice -- would desync
       // what counts as a press. Only the destination differs.
       const downs = edges.pressedSince(pressed);
-      if (opts.menu.isOpen) opts.menu.handle(downs);
-      else applyButtons(opts, downs);
+      if (menuOpen) {
+        // The scroll is a RATE, so it runs every frame rather than only on the
+        // frames a button edged -- which is why it is a second call and not
+        // part of `handle`.
+        opts.menu.scroll(applyStickDeadzone(0, pad.axes[AXIS_RIGHT_Y] ?? 0)[1], dt);
+        opts.menu.handle(downs);
+      } else {
+        applyButtons(opts, downs);
+      }
     },
     dispose(): void {
       window.removeEventListener('gamepadconnected', onConnect);
@@ -218,7 +231,12 @@ export function bindGamepad(opts: GamepadBindingOptions): {
  * mutation rate is the opposite case -- it IS config, so it goes through
  * `editSetting` and relies on that command's coalescing.
  */
-function applyAnalog(opts: GamepadBindingOptions, pad: Gamepad, dt: number): void {
+function applyAnalog(
+  opts: GamepadBindingOptions,
+  pad: Gamepad,
+  dt: number,
+  menuOpen: boolean,
+): void {
   // Guards the whole function, not each binding: a non-positive delta would
   // make every rate below a no-op anyway, and `applyCameraKeys` returns early
   // on exactly this condition.
@@ -260,6 +278,11 @@ function applyAnalog(opts: GamepadBindingOptions, pad: Gamepad, dt: number): voi
   }
 
   // --- right stick drags the mutation rate ---------------------------------
+  //
+  // **NOT WHILE THE MENU IS OPEN**: there the stick scrolls the list, and
+  // letting it do both would rewrite Mutation Scale as a side effect of
+  // browsing for a config to load. See the gate in `pump`.
+  if (menuOpen) return;
   const [, mutateY] = applyStickDeadzone(0, axes[AXIS_RIGHT_Y] ?? 0);
   if (mutateY !== 0) {
     const status = opts.status();
@@ -310,7 +333,61 @@ function applyButtons(opts: GamepadBindingOptions, downs: ReadonlySet<number>): 
   if (downs.has(FACE_BOTTOM)) dispatch({ kind: 'setCheckpoint' }); // Switch B
   if (downs.has(FACE_RIGHT)) dispatch({ kind: 'togglePause' }); // Switch A
   if (downs.has(FACE_LEFT)) dispatch({ kind: 'reset' }); // Switch Y
-  if (downs.has(FACE_TOP)) dispatch({ kind: 'randomizeSeed' }); // Switch X
+
+  // --- the top button: reroll, or randomize when there is nothing to reroll --
+  //
+  // **THE ONE BINDING ON THIS PAD THAT IS STATE-DEPENDENT, and it is a
+  // deliberate exception to the rule the rest of this function keeps.**
+  //
+  // `randomizeSeed` is inert under the all-zero sentinel: the GPU generates
+  // behaviour from `mutationSeed` there, so there are no mutations to reroll and
+  // `rerollIsNoOp` greys the on-screen Reroll button. In that state the bar
+  // swaps the slider's whole group out for `Reroll All Behavior`, which is the
+  // action the state DOES support -- so this button follows the bar and sends
+  // what the visible control sends. Asked for directly: press Select once to
+  // land in randomized behaviour, then keep using the reroll button.
+  //
+  // **GATED ON `ruleIsGenerated` ALONE, NOT ON `rerollIsNoOp`.** That predicate
+  // is true for a second reason -- `mutationScale === 0` -- and redirecting
+  // there would be wrong: a zero-scale config has a real authored rule, and the
+  // fix the UI offers is to raise the slider, not to throw the rule away.
+  // Randomizing behaviour because the variation slider happens to sit at zero
+  // would destroy the rule the user is working on, from a button labelled
+  // reroll. The sentinel is the only state with nothing to lose.
+  //
+  // The keyboard deliberately does NOT do this: `F` is inert under the sentinel
+  // and `B` is the only key that randomizes, because one key doing two jobs
+  // depending on invisible state was a confusion removed on purpose (see the
+  // `randomizeSeed` case in `orchestrator.ts`). A gamepad has no `B` within
+  // reach of the same thumb, which is what justifies the divergence here.
+  if (downs.has(FACE_TOP)) {
+    // Switch X
+    const status = opts.status();
+    const generated = status !== null && status.ruleIsGenerated;
+    dispatch(generated ? { kind: 'randomizeBehavior' } : { kind: 'randomizeSeed' });
+  }
+
+  // --- clicking the left stick toggles cohort fences -----------------------
+  //
+  // Reads the LIVE value and inverts it rather than tracking a local flag, for
+  // the reason the bar's own fences button does: the panel checkbox edits the
+  // same field, and two copies of a boolean is two things to get out of step.
+  //
+  // `editSetting` rather than a dedicated command because that is what the
+  // checkbox and the bar button both send -- the setting registry owns the
+  // field, and a third route to it should not invent a fourth vocabulary.
+  if (downs.has(STICK_LEFT_CLICK)) {
+    const setting = settingFor(CONFIG, 'cohortFences');
+    const status = opts.status();
+    if (setting !== null && status !== null) {
+      const current = status.editConfig['cohortFences'];
+      // A missing field means `editConfig` has not been populated yet; toggling
+      // from an assumed default would be a coin flip on the user's behalf.
+      if (typeof current === 'boolean') {
+        opts.dispatch({ kind: 'editSetting', setting, value: !current });
+      }
+    }
+  }
 
   // --- the shoulder bumpers cycle the grid presets -------------------------
   if (downs.has(BUMPER_LEFT)) stepGrid(opts, -1);

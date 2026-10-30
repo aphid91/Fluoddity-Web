@@ -42,6 +42,8 @@
 
 import { PreviewSession } from './previewSession.ts';
 import {
+  BUMPER_LEFT,
+  BUMPER_RIGHT,
   FACE_BOTTOM,
   FACE_LEFT,
   FACE_RIGHT,
@@ -50,15 +52,34 @@ import {
   DPAD_LEFT,
   DPAD_RIGHT,
   DPAD_UP,
+  MenuScroll,
   START,
 } from './gamepadMap.ts';
+import { ARCHIVE_CATEGORY } from '../config/configStore.ts';
 import type { Command, Status } from '../orchestrator/commands.ts';
 
-/** One config row, flattened out of `Status.configCategories`. */
+/** One loadable config, named the way the commands name it. */
 interface ConfigItem {
   readonly category: string;
   readonly name: string;
 }
+
+/**
+ * One line in the Files pane: a category header, or a config under it.
+ *
+ * **THE HIGHLIGHT WALKS HEADERS TOO, and that is what makes the dpad's
+ * collapse/expand reachable.** A list of only entries would leave a folded
+ * category with nothing to land on, so there would be no way to unfold it --
+ * the fold would be one-way. Headers are therefore real rows that the
+ * highlight can occupy; `accept` refuses them, because a header is not a
+ * config and loading "Core" means nothing.
+ *
+ * `category` is on BOTH arms so `categoryAt` is one lookup rather than a
+ * narrow-then-branch: folding works wherever the highlight sits.
+ */
+type FileRow =
+  | { readonly kind: 'header'; readonly category: string; readonly count: number }
+  | { readonly kind: 'entry'; readonly category: string; readonly name: string };
 
 /** Which pane has the highlight. Switched with dpad left/right. */
 type Pane = 'files' | 'checkpoints';
@@ -91,8 +112,32 @@ export class GamepadMenu {
    * INDEX into these, and asking the DOM for its own rows would make the
    * highlight depend on render order rather than on the data.
    */
-  private files: readonly ConfigItem[] = [];
+  private files: readonly FileRow[] = [];
   private checkpoints: readonly { readonly name: string; readonly key: number }[] = [];
+
+  /**
+   * Which categories are folded.
+   *
+   * **ARCHIVE STARTS FOLDED, matching `menuBar.ts`'s default**, and for the
+   * same reason it does there: it is a large shipped category that is not what
+   * someone opening this menu is usually after. The two surfaces keep separate
+   * sets rather than sharing one -- they are independently navigable, and a
+   * fold made with the pad should not silently rearrange the mouse menu.
+   */
+  private readonly collapsedCategories = new Set<string>([ARCHIVE_CATEGORY]);
+
+  /**
+   * Last frame's catalog, so a fold can rebuild the rows without a `Status`.
+   *
+   * `setCollapsed` runs from a button press rather than from the frame loop, so
+   * it has no `Status` in hand -- and it must rebuild immediately, because it
+   * then has to FIND the header it just toggled in the new row list. Keeping
+   * the raw catalog is cheaper than threading a status through the input path.
+   */
+  private lastCategories: Readonly<Record<string, readonly string[]>> = {};
+
+  /** Banks the right stick's fractional rows. See `MenuScroll`. */
+  private readonly menuScroll = new MenuScroll();
 
   /**
    * The highlighted index per pane, or -1 when the pane is empty.
@@ -174,7 +219,8 @@ export class GamepadMenu {
     // are keyed on position: the letters differ between a Switch pad and an
     // Xbox pad, and a hint naming one would be wrong on the other. See the
     // `gamepadMap` header.
-    footer.textContent = '↑↓ choose · ←→ pane · lower/right: load · upper: close';
+    footer.textContent =
+      '↑↓/R-stick scroll · ←→ fold · LB/RB pane · lower/right load · upper close';
 
     this.root.append(tabs, this.filesBody, this.checkpointsBody, footer);
     document.body.append(this.root);
@@ -243,10 +289,100 @@ export class GamepadMenu {
       return;
     }
 
-    if (downs.has(DPAD_LEFT)) this.pane = 'files';
-    if (downs.has(DPAD_RIGHT)) this.pane = 'checkpoints';
+    // THE BUMPERS SWITCH PANE. They cycle the grid layouts outside this menu,
+    // so taking them here is the same trade the face buttons make -- and it
+    // frees the dpad's horizontal axis for the categories, which is the point.
+    if (downs.has(BUMPER_LEFT)) this.setPane('files');
+    if (downs.has(BUMPER_RIGHT)) this.setPane('checkpoints');
+
+    // DPAD LEFT/RIGHT COLLAPSE AND EXPAND the highlighted row's category.
+    //
+    // Checkpoints have no categories, so these are inert in that pane -- which
+    // is honest rather than a gap: there is nothing there to fold. `categoryAt`
+    // returns null and both calls no-op.
+    if (downs.has(DPAD_LEFT)) this.setCollapsed(true);
+    if (downs.has(DPAD_RIGHT)) this.setCollapsed(false);
+
     if (downs.has(DPAD_UP)) this.step(-1);
     if (downs.has(DPAD_DOWN)) this.step(1);
+  }
+
+  /**
+   * One frame's right-stick deflection, as a continuous scroll.
+   *
+   * Separate from `handle` because it is a RATE rather than an edge: it needs
+   * the frame delta, and it must be called every frame rather than only on the
+   * frames a button changed. `gamepadBinding` drives both.
+   *
+   * **UP IS NEGATIVE ON A PAD**, so the axis is negated here for the reason the
+   * camera pan negates its own -- stick-up should move the highlight UP the
+   * list, which is a decreasing index.
+   */
+  scroll(axis: number, dt: number): void {
+    if (!this.shown) return;
+    const rows = this.menuScroll.step(-axis, dt);
+    if (rows !== 0) this.step(rows);
+  }
+
+  /**
+   * Switch pane, dropping the scroll bank with it.
+   *
+   * The bank has to go: a half-row of travel accumulated against a 175-entry
+   * file list means nothing against a 2-entry checkpoint list, and spending it
+   * after the switch would move the new pane's highlight by a row the user
+   * aimed at the old one.
+   */
+  private setPane(pane: Pane): void {
+    if (this.pane === pane) return;
+    this.pane = pane;
+    this.menuScroll.reset();
+  }
+
+  /**
+   * Fold or unfold the category the highlight is in.
+   *
+   * **THE HIGHLIGHT MOVES TO THE HEADER WHEN A CATEGORY FOLDS**, and it has to:
+   * the rows it was pointing at are about to leave the list entirely, so an
+   * index left where it was would land on whatever slid up into that position --
+   * a different config, silently previewed. Landing on the header is the one
+   * position that is still meaningful after the fold, and it is also where the
+   * user needs to be to unfold again.
+   */
+  private setCollapsed(collapsed: boolean): void {
+    // **ONLY IN THE FILES PANE.** Without this the dpad would fold a category
+    // in the hidden Files list while the user is looking at Checkpoints --
+    // invisible at the time, and surprising when they switch back. The
+    // Checkpoints pane has no categories, so there is nothing to act on there.
+    if (this.pane !== 'files') return;
+    const category = this.categoryAt(this.fileIndex);
+    if (category === null) return;
+    if (collapsed === this.collapsedCategories.has(category)) return;
+
+    if (collapsed) this.collapsedCategories.add(category);
+    else this.collapsedCategories.delete(category);
+
+    // Rebuild against the new fold state, then put the highlight on the header
+    // of the category just toggled. Done for BOTH directions so the two are
+    // symmetric: expanding from a header leaves you on that header with its
+    // rows now beneath you, which is where the dpad-down you are about to press
+    // wants to start.
+    this.files = this.visibleRows(this.lastCategories);
+    const header = this.files.findIndex(
+      (row) => row.kind === 'header' && row.category === category,
+    );
+    if (header >= 0) this.fileIndex = header;
+    this.menuScroll.reset();
+  }
+
+  /**
+   * The category of a file row, or null when there is none.
+   *
+   * Both headers and entries answer, because folding should work wherever the
+   * highlight sits inside a category rather than only on its header -- walking
+   * back up to the header first would be a step the dpad should not require.
+   */
+  private categoryAt(index: number): string | null {
+    return this.files[index]?.category ?? null;
   }
 
   /**
@@ -279,14 +415,22 @@ export class GamepadMenu {
    */
   private accept(): void {
     if (this.pane === 'files') {
-      const item = this.files[this.fileIndex];
+      const row = this.files[this.fileIndex];
       // Nothing highlighted -- an empty list, as the checkpoint pane often is.
       // Closing anyway would be a reasonable alternative; staying open is the
       // better one, since a press that cannot do what it says should not also
       // dismiss the surface the user is reading.
-      if (item === undefined) return;
-      this.filePreview.commit(`${item.category}/${item.name}`);
-      this.opts.send({ kind: 'loadConfig', category: item.category, name: item.name });
+      if (row === undefined) return;
+      // **A HEADER IS NOT A CONFIG.** Accepting on one folds it instead, which
+      // is the only sensible meaning the gesture has there -- and it saves the
+      // user reaching for the dpad to do what they are already pointing at.
+      // Deliberately does NOT close: folding is navigation, not a choice.
+      if (row.kind === 'header') {
+        this.setCollapsed(!this.collapsedCategories.has(row.category));
+        return;
+      }
+      this.filePreview.commit(`${row.category}/${row.name}`);
+      this.opts.send({ kind: 'loadConfig', category: row.category, name: row.name });
     } else {
       const checkpoint = this.checkpoints[this.checkpointIndex];
       if (checkpoint === undefined) return;
@@ -309,7 +453,8 @@ export class GamepadMenu {
   refresh(status: Status): void {
     if (!this.shown) return;
 
-    this.files = flattenConfigs(status);
+    this.lastCategories = status.configCategories;
+    this.files = this.visibleRows(status.configCategories);
     this.checkpoints = status.checkpoints;
     this.clampHighlights();
     this.paint();
@@ -320,12 +465,43 @@ export class GamepadMenu {
     // `sync(null)` on the inactive side restores its snapshot, which is the
     // honest answer to "this pane is not showing anything".
     if (this.pane === 'files') {
-      this.filePreview.sync(this.files[this.fileIndex] ?? null);
+      // **A HEADER PREVIEWS NOTHING, so it syncs `null` and RESTORES.** That is
+      // the right behaviour rather than a limitation: walking the highlight
+      // onto a category header should put the picture back to what it was, the
+      // same way moving the mouse off every row does. A header that kept the
+      // previous row's preview applied would misreport which config is live.
+      const row = this.files[this.fileIndex];
+      this.filePreview.sync(row !== undefined && row.kind === 'entry' ? row : null);
       this.checkpointPreview.sync(null);
     } else {
       this.filePreview.sync(null);
       this.checkpointPreview.sync(this.checkpoints[this.checkpointIndex]?.key ?? null);
     }
+  }
+
+  /**
+   * The catalog as the flat row list the highlight indexes over.
+   *
+   * **A FOLDED CATEGORY CONTRIBUTES ITS HEADER AND NOTHING ELSE**, which is
+   * what makes folding worth anything here: the hidden rows are absent from the
+   * array, so the dpad and the stick skip the whole category in one step rather
+   * than walking 175 invisible entries. Rendering them `display:none` -- which
+   * is how `menuBar.ts` folds, correctly, because its highlight is the mouse
+   * cursor -- would leave them in the index space and make the fold cosmetic.
+   *
+   * `Object.entries` is insertion order for string keys, the same order
+   * `menuBar.ts` renders in, so both surfaces list categories identically.
+   */
+  private visibleRows(
+    categories: Readonly<Record<string, readonly string[]>>,
+  ): readonly FileRow[] {
+    const rows: FileRow[] = [];
+    for (const [category, names] of Object.entries(categories)) {
+      rows.push({ kind: 'header', category, count: names.length });
+      if (this.collapsedCategories.has(category)) continue;
+      for (const name of names) rows.push({ kind: 'entry', category, name });
+    }
+    return rows;
   }
 
   /**
@@ -339,8 +515,20 @@ export class GamepadMenu {
    * highlight enters at the first row.
    */
   private clampHighlights(): void {
-    this.fileIndex =
-      this.files.length === 0 ? -1 : Math.min(Math.max(0, this.fileIndex), this.files.length - 1);
+    if (this.files.length === 0) {
+      this.fileIndex = -1;
+    } else if (this.fileIndex < 0) {
+      // **ENTERS ON THE FIRST LOADABLE ENTRY, NOT ON ROW 0.** Row 0 is always a
+      // category header now, so clamping to it would open the menu previewing
+      // nothing and make the first dpad-down the price of seeing anything at
+      // all. Falls back to 0 when every category is folded, which is the only
+      // state with no entry to land on -- and there the header is the right
+      // place to be, since unfolding is the only thing left to do.
+      const first = this.files.findIndex((row) => row.kind === 'entry');
+      this.fileIndex = first >= 0 ? first : 0;
+    } else {
+      this.fileIndex = Math.min(this.fileIndex, this.files.length - 1);
+    }
     this.checkpointIndex =
       this.checkpoints.length === 0
         ? -1
@@ -376,10 +564,26 @@ export class GamepadMenu {
         body.append(emptyRow('no configs found'));
         return;
       }
-      this.files.forEach((item, index) => {
-        body.append(
-          listRow(`${item.category} / ${item.name}`, index === this.fileIndex),
-        );
+      this.files.forEach((row, index) => {
+        const highlighted = index === this.fileIndex;
+        if (row.kind === 'header') {
+          // `▸`/`▾` rather than a rotated glyph, matching `menuBar.ts`: the
+          // arrow IS the affordance, and it has to read at 10px where a CSS
+          // transform on a triangle does not.
+          const collapsed = this.collapsedCategories.has(row.category);
+          body.append(
+            categoryRow(
+              `${collapsed ? '▸' : '▾'} ${row.category} (${String(row.count)})`,
+              highlighted,
+            ),
+          );
+        } else {
+          // INDENTED, so an entry reads as belonging to the header above it.
+          // The category is no longer in the label -- the header says it, and
+          // repeating it on every row was noise that also cost the width the
+          // name needs.
+          body.append(listRow(row.name, highlighted, true));
+        }
       });
     } else {
       if (this.checkpoints.length === 0) {
@@ -409,22 +613,7 @@ export class GamepadMenu {
   }
 }
 
-/**
- * `Status.configCategories` as one ordered list.
- *
- * The highlight is a single index, so the two-level catalog has to be flattened
- * -- and the ORDER here is the order on screen, which is why the rows are
- * painted from this array rather than from the record. `Object.entries` order
- * is insertion order for string keys, the same order `menuBar.ts` renders its
- * categories in, so the two surfaces list the same configs the same way.
- */
-function flattenConfigs(status: Status): readonly ConfigItem[] {
-  const items: ConfigItem[] = [];
-  for (const [category, names] of Object.entries(status.configCategories)) {
-    for (const name of names) items.push({ category, name });
-  }
-  return items;
-}
+// -- row building -----------------------------------------------------------
 
 // -- styling ----------------------------------------------------------------
 
@@ -475,15 +664,42 @@ function tabHeader(label: string): HTMLElement {
  * hovered", so it should also LOOK hovered. `data-highlighted` is what `paint`
  * scrolls to; it is a hook for that query, not state.
  */
-function listRow(label: string, highlighted: boolean): HTMLElement {
+function listRow(label: string, highlighted: boolean, indent = false): HTMLElement {
+  const row = document.createElement('div');
+  row.textContent = label;
+  row.dataset['highlighted'] = String(highlighted);
+  // The highlight's 2px bar eats into the padding rather than adding to it, so
+  // a highlighted row does not shift its text sideways as the highlight passes.
+  const pad = indent ? 24 : 12;
+  row.style.cssText =
+    `padding:5px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;` +
+    `padding-left:${String(highlighted ? pad - 2 : pad)}px;` +
+    (highlighted
+      ? 'background:rgba(255,255,255,0.10);border-left:2px solid #d8a24a;'
+      : '');
+  return row;
+}
+
+/**
+ * A category header row.
+ *
+ * Styled like `menuBar.ts`'s category headers -- small, uppercase, dimmed --
+ * so the two surfaces read as showing the same catalog. It still takes the
+ * highlight, which is why it also carries the gold bar: a header the pad is
+ * sitting on has to look occupied, or collapse/expand appears to act on
+ * nothing.
+ */
+function categoryRow(label: string, highlighted: boolean): HTMLElement {
   const row = document.createElement('div');
   row.textContent = label;
   row.dataset['highlighted'] = String(highlighted);
   row.style.cssText =
-    'padding:5px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' +
+    'padding:4px 12px;font-size:10px;text-transform:uppercase;' +
+    'letter-spacing:0.5px;white-space:nowrap;' +
+    `padding-left:${String(highlighted ? 10 : 12)}px;` +
     (highlighted
-      ? 'background:rgba(255,255,255,0.10);border-left:2px solid #d8a24a;padding-left:10px;'
-      : '');
+      ? 'background:rgba(255,255,255,0.10);border-left:2px solid #d8a24a;opacity:0.9;'
+      : 'opacity:0.5;');
   return row;
 }
 
