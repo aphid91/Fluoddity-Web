@@ -922,6 +922,36 @@ export const SETTINGS: readonly Setting[] = [
       'immediately',
     group: 'Behavior',
   }),
+  // **BELOW THE TWO SELECTION PREFERENCES AND ABOVE Touch Layout**, which puts
+  // it beside the other entry in this group that is about an INPUT DEVICE rather
+  // than about the simulation. The two are the group's layout/hardware pair.
+  //
+  // ADVANCED, for the reason `showPhysicsSlider` is: a basic-tier checkbox is one
+  // a first-run user is expected to find useful, and this one is inert for the
+  // majority who have no controller plugged in. Anyone who has one is looking for
+  // it deliberately.
+  //
+  // **A CHECKBOX RATHER THAN AUTO-DETECTION, and `gamepadEnabled`'s doc comment
+  // has the argument**: the Gamepad API cannot distinguish a pad someone means to
+  // play with from one resting in a drawer with a drifting stick, and guessing
+  // wrong pans the camera and rewrites Mutation Scale unbidden.
+  setting({
+    field: 'gamepadEnabled',
+    label: 'Gamepad Controls',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: BOOL,
+    help:
+      'Drive the editor from a connected game controller: the sticks pan, zoom ' +
+      'and drag Mutation Scale, the dpad walks cohorts, and Start opens a ' +
+      'load menu.' +
+      '\n\nOff by default, and nothing is polled or built until you tick it. ' +
+      'Leave it off if a controller is connected for something else -- a ' +
+      'resting stick that reads slightly off-centre would pan the camera on ' +
+      'its own.',
+    group: 'Behavior',
+  }),
+
   setting({
     field: 'mobileMode',
     label: 'Touch Layout',

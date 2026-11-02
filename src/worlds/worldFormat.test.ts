@@ -137,6 +137,7 @@ test('a world states simulation preferences and not editor ones', () => {
     'mobileMode',
     'calibrationVersion',
     'strongLogging',
+    'gamepadEnabled',
   ]) {
     assert.ok(
       !isWorldPreferenceKey(editorOnly),

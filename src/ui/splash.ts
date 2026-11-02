@@ -208,9 +208,15 @@ const CONTROLS_BODY: readonly Block[] = [
   // Xbox A. Naming only one family's letters would be wrong on the other, and
   // naming only positions would be unreadable for someone holding a pad with
   // letters on it. See `gamepadMap.ts` for the full explanation.
-  'Connect a controller and press any button. Face buttons are named by ' +
-    'position, since the letters differ between controllers — the Switch ' +
-    'letter is given in brackets.',
+  // **NAMES THE CHECKBOX, because this list is the only place the feature is
+  // advertised and the feature now starts OFF.** Telling someone to connect a
+  // pad and press a button, when nothing is listening until they tick a box in
+  // an Advanced tier they may never have opened, is a help text that produces a
+  // bug report. See `Preferences.gamepadEnabled` for why the default is off.
+  'Off by default: turn on Gamepad Controls under Preferences → Behavior ' +
+    '(tick Advanced to see it), then connect a controller and press any ' +
+    'button. Face buttons are named by position, since the letters differ ' +
+    'between controllers — the Switch letter is given in brackets.',
   [
     'Left stick: pan camera',
     'Click left stick: toggle cohort fences',

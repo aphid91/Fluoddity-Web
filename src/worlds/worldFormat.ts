@@ -84,6 +84,10 @@ export class WorldFormatError extends Error {
  *   showFpsCounter, showPhysicsSlider, physicsSliderOpen, advanced*, mobileMode
  *                   how the editor is laid out
  *   calibrationVersion  a fact about the reader's GPU
+ *   gamepadEnabled  a fact about the reader's DESK -- whether they have a pad
+ *                   plugged in and want to use it. A world's author cannot know
+ *                   that, and handing someone pad control they never asked for
+ *                   is exactly what the preference's default exists to prevent.
  *   strongLogging   a research switch
  *   resetOnBehaviorChange, oneClickSelection
  *                   studio interactions the sand modality does not have

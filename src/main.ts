@@ -53,8 +53,11 @@ import { BLOOM_MIN_WORLD_SIZE, type Rung } from './calibration/progression.ts';
 import { MAX_PROBES as AUTO_PROBES } from './perf/rateSearch.ts';
 import { ALWAYS_CALIBRATE } from './orchestrator/featureFlags.ts';
 import { bindInput } from './ui/inputBinding.ts';
-import { bindGamepad } from './ui/gamepadBinding.ts';
-import { GamepadMenu } from './ui/gamepadMenu.ts';
+// The HOLDER is imported statically; the binding and the menu behind it are not.
+// It allocates nothing until the preference is ticked and reaches those two
+// through a dynamic `import()`, so an untouched session fetches neither. See
+// `gamepadSupport.ts`.
+import { GamepadSupport } from './ui/gamepadSupport.ts';
 import type { Status } from './orchestrator/commands.ts';
 import { LEFT_BUTTON } from './ui/inputTracker.ts';
 import { isCalibrated, loadPreferences } from './prefs/preferences.ts';
@@ -783,19 +786,22 @@ async function start(): Promise<void> {
   // re-read. **`orchestrator.status()` DRAINS THE PENDING NOTICE**, so calling
   // it from a gamepad callback would eat toasts before `Panel.refresh` could
   // show them -- the same trap `mouseMode` above documents for `bindTouch`.
-  const gamepadMenu = mobile ? null : new GamepadMenu({
-    send: (command) => orchestrator.dispatch(command),
-  });
-  const gamepad =
-    gamepadMenu === null
-      ? null
-      : bindGamepad({
-          dispatch: (command) => orchestrator.dispatch(command),
-          camera: () => orchestrator.cameraState,
-          canvasSize: () => orchestrator.canvasDimensions,
-          status: () => lastStatus,
-          menu: gamepadMenu,
-        });
+  //
+  // **AND IT IS OFF UNTIL THE USER SAYS OTHERWISE.** This constructor allocates
+  // one object -- no DOM node, no window listener, no module fetch. The binding
+  // and the menu are built on the first tick of Preferences > Behavior > Gamepad
+  // Controls and torn down when it is unticked; the frame loop below hands the
+  // preference over each frame, which is the whole of the wiring. The reasoning
+  // for the holder, the default and the dynamic import is in
+  // `gamepadSupport.ts`.
+  const gamepad = mobile
+    ? null
+    : new GamepadSupport({
+        dispatch: (command) => orchestrator.dispatch(command),
+        camera: () => orchestrator.cameraState,
+        canvasSize: () => orchestrator.canvasDimensions,
+        status: () => lastStatus,
+      });
 
   // --- first-run calibration -------------------------------------------------
   //
@@ -1163,7 +1169,13 @@ async function start(): Promise<void> {
     // frame makes a highlight moved two rows one apply rather than an apply and
     // a restore, which would flicker the config back on every row crossed.
     lastStatus = frameStatus;
-    gamepadMenu?.refresh(frameStatus);
+    // **THE ENABLE COMES FIRST, BEFORE THE REFRESH**, so the frame the box is
+    // ticked on starts the build rather than the frame after it. Idempotent and
+    // guarded on a field compare, which is why the preference needs no
+    // transition hook in `adoptPreferences` the way `strongLogging` does -- see
+    // `GamepadSupport.setEnabled`.
+    gamepad?.setEnabled(frameStatus.gamepadEnabled);
+    gamepad?.refresh(frameStatus);
 
     if (overlay !== null) {
       const d = orchestrator.diagnostics;

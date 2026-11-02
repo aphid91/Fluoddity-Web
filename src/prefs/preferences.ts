@@ -271,6 +271,31 @@ export interface Preferences {
    */
   readonly strongLogging: boolean;
 
+  /**
+   * Whether the gamepad is polled at all.
+   *
+   * **OFF BY DEFAULT, AND THE DEFAULT IS WHAT THIS PREFERENCE IS FOR.** A pad
+   * rebinds a dozen things at once -- the face buttons reset and pause, the
+   * sticks pan and drag Mutation Scale -- so a controller plugged in for another
+   * window, or a flight stick the browser reports as a gamepad with its axes
+   * resting off-centre, would otherwise pan the camera and rewrite the config of
+   * somebody who never asked for pad control. The Gamepad API gives no way to
+   * tell an intentional pad from an incidental one, so the user says.
+   *
+   * **NOTHING IS ALLOCATED UNTIL IT IS TICKED**, which is the other half of the
+   * point and the reason this is not merely a poll-time `if`. The menu builds a
+   * DOM subtree and appends it to `document.body`, and the binding installs three
+   * window listeners; both are built on the first enable and torn down on
+   * disable. See `gamepadSupport()` in `main.ts` -- the lifecycle lives there,
+   * because this module stores values and owns no resources.
+   *
+   * DESKTOP LAYOUT ONLY, like the bindings it governs. The touch layout never
+   * constructs the holder, so ticking this on a phone does nothing -- which is
+   * why the registry entry is hidden there rather than offering a switch with no
+   * effect. See `gamepadBinding.ts`'s header on why that file is desktop-only.
+   */
+  readonly gamepadEnabled: boolean;
+
   // --- disruptive: changing these reallocates and resets the simulation ---
   /** Scales entity count and canvas resolution together. */
   readonly worldSize: number;
@@ -424,6 +449,9 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   // OFF. A research feature that writes a database; nobody gets one without
   // asking. See the interface.
   strongLogging: false,
+  // OFF. Nobody is handed pad control, and nobody pays for its resources, until
+  // they tick the box -- see the interface for both halves of why.
+  gamepadEnabled: false,
   worldSize: .50,
   canvasAspect: 1.0,
   // Basic for a first-run user. Persisted thereafter -- see the interface.
@@ -482,6 +510,7 @@ export const PREFERENCE_KINDS = {
   resetOnBehaviorChange: 'bool',
   oneClickSelection: 'bool',
   strongLogging: 'bool',
+  gamepadEnabled: 'bool',
   worldSize: 'float',
   canvasAspect: 'float',
   advancedProject: 'bool',

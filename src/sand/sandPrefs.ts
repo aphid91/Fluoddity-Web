@@ -90,6 +90,11 @@ const HIDDEN_PREFS: ReadonlySet<string> = new Set([
   'strongLogging',
   // The studio's own panel affordances.
   'showPhysicsSlider',
+  // The pad bindings are the studio's: every one of them reaches for a studio
+  // control (cohorts, Mutation Scale, the config menu) that sand does not have,
+  // so `main.ts` builds the holder only for the studio and a switch here would
+  // turn on nothing.
+  'gamepadEnabled',
   // Motion blur is deliberately off here -- a sand world is being drawn on, and
   // the brush wants the sharpest read of where particles are.
   'motionBlurSamples',

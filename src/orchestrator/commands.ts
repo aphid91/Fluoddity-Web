@@ -598,6 +598,24 @@ export interface Status {
   readonly showPhysicsSlider: boolean;
 
   /**
+   * Whether the gamepad is polled at all.
+   *
+   * **NOT read from `editPrefs`, for the reason the three fields above are
+   * not**, and this is the strongest case of the set: a pad is the input device
+   * for somebody whose panels are SHUT -- that is most of what the Start-button
+   * menu exists for -- so the one payload that could carry this is empty in
+   * exactly the frames the answer decides whether the pad works.
+   *
+   * Read by `GamepadSupport.setEnabled` in `main.ts`'s frame loop, which builds
+   * the binding and the menu on the first true and disposes them on a false.
+   * That is why this is on `Status` rather than handled as a side effect in
+   * `adoptPreferences` the way `strongLogging` is: the enable is idempotent and
+   * the frame loop is already holding a `Status`, so one field compare per frame
+   * replaces a transition hook. See `Preferences.gamepadEnabled`.
+   */
+  readonly gamepadEnabled: boolean;
+
+  /**
    * The live physics rate.
    *
    * **NOT read from `editPrefs`, for the reason `showFpsCounter` is not:** that
