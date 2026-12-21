@@ -25,6 +25,8 @@
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
 @group(0) @binding(9) var light_out : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(10) var threads_out : texture_storage_2d<rgba16float, write>;
+// The painted field: walls in rg, trails in ba.
+@group(0) @binding(11) var field_texture : texture_2d<f32>;
 
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
 // before it wraps.
@@ -42,6 +44,10 @@ const TRAIL_MAX : f32 = 0.1;
 // Trails fainter than this on average are a world that is mostly empty, and
 // scaling them up to ordinary strength would only be amplifying noise.
 const TRAIL_FLOOR : f32 = 0.0003;
+// Extinction of a solid wall, per world unit: a thin stroke is opaque.
+const WALL_DENSITY : f32 = 300.0;
+// frameAssembly.wgsl's, so that a wall blocks light where it looks solid.
+const FIELD_OVERLAY_GAIN : f32 = 40.0;
 
 @compute @workgroup_size(256)
 fn splat(@builtin(global_invocation_id) gid: vec3u) {
@@ -134,7 +140,12 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // glow averaged over everything in it that stops light, haze included.
     let pixel = 2.0 * world_half_extent_from_res(u.canvas_res.xy) / vec2f(u.grid.xy);
     let shadow = u.medium.y * ORDINARY_WIDTH / (pixel.x * pixel.y);
-    let now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow);
+    let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
+    let wall = 1.0 - exp(-FIELD_OVERLAY_GAIN
+        * length(textureSampleLevel(field_texture, canvas_sampler, uv, 0.0).rg));
+    // Squared: the faint skirt of a stroke should not fog the air beside it.
+    let now = vec4f(sum.xyz * shadow,
+                    u.medium.x + sum.w * shadow + WALL_DENSITY * wall * wall);
 
     // Eased over a couple of frames. Signals are noisy and a particle near the
     // threshold blinks, which one sprite hides and the air it lights does not.
@@ -142,7 +153,6 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let eased = mix(before, now, 0.4);
     scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
 
-    let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
     let flow = textureSampleLevel(canvas_texture, canvas_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
     let every = max(vec2i(1), u.grid.xy / TRAIL_SAMPLES);
     if (all(vec2i(gid.xy) % every == vec2i(0))) {

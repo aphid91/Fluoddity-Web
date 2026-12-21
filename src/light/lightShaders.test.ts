@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveIncludes } from '../../tools/wgslInclude.ts';
+import { DROPDOWN_MODES } from '../ui/settingsSpec.ts';
 import { CAM_BRUSH_SWATCH_COUNT } from '../camera/cameraUniforms.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -62,6 +63,19 @@ test('nothing in Light view flips y', () => {
 test('dead particles neither glow, cast shadows nor draw', () => {
   assert.match(grid, /fn splat[\s\S]*?if \(e_is_dead\(e\)\) \{ return; \}/);
   assert.match(view, /fn vs_sprite[\s\S]*?if \(e_is_dead\(e\)\) \{ return out; \}/);
+});
+
+test('a wall blocks light where the overlay shows it as solid', () => {
+  const overlay = expand('..', 'assembler', 'shaders', 'frameAssembly.wgsl');
+  assert.equal(constant(grid, 'FIELD_OVERLAY_GAIN'), constant(overlay, 'FIELD_OVERLAY_GAIN'));
+  // Walls are the field's rg, trails its ba; and Shadows does not thin a wall.
+  assert.match(grid, /length\(textureSampleLevel\(field_texture, canvas_sampler, uv, 0\.0\)\.rg\)/);
+  assert.match(grid, /\+ WALL_DENSITY \* wall \* wall\)/);
+});
+
+test('who glows is chosen by the numbers the dropdown stores', () => {
+  assert.equal(DROPDOWN_MODES.lightLamps[constant(view, 'LAMPS_SIGNAL')], 'Brain Signal');
+  assert.equal(DROPDOWN_MODES.lightLamps[constant(view, 'LAMPS_COHORTS')], 'Cohorts');
 });
 
 test('textures are sampled at an explicit level', () => {

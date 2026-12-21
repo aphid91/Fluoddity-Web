@@ -1543,6 +1543,7 @@ Camera draws PARTICLES.
 | `lightSolver.ts`, `lightSolve.wgsl` | The solve: buffers and dispatch order; the kernels |
 | `lightGrid.wgsl` | Particles onto the grid before the solve, textures out of it after |
 | `lightView.ts`, `lightView.wgsl` | The class the Camera calls, and the drawing |
+| `lightPresets.ts`, `ui/lightPresetControl.ts` | Named sets of every Light setting, and the dropdown both apps use |
 
 Once per DISPLAYED frame (not per motion-blur sample): splat particles onto a
 grid over the **world**, solve, write two textures. Then per sample: a fullscreen
@@ -1556,7 +1557,15 @@ nothing about the light, and the sprites are sharp however coarse it is.
   Glow is the *fraction* that lights up, found from a histogram on the GPU, so it
   means the same for every rule. Comparing with the average was tried first: one
   loud cohort raised it until nobody else could glow. The threshold follows
-  slowly, so a population that grows excited all at once flares.
+  slowly, so a population that grows excited all at once flares. **Lamps** can
+  instead be set to whole cohorts, evenly spread, and Glow is then the fraction of
+  cohorts.
+- **Walls** painted in the strafe field are opaque, as solid as the overlay shows
+  them and whatever Shadows says. They are the field's `rg`, sampled on the grid,
+  so a stroke thinner than a grid pixel lets some light by. The webcam's walls do
+  not count.
+- **Tint** pulls every particle to one colour. At full, whatever other colour
+  there is came from Hue Drag.
 - **Shadows** are particle density times size. **Haze** is a uniform density, and
   never zero (see the torus below).
 - **Hue Drag: the trail field turns the hue of light crossing it**, by the line
@@ -1600,10 +1609,17 @@ times a few solves when the view is first opened and picks 512², 256² or 128²
 Memory is 30 MB at 256² and four times that per step. Crossfire at zero uses a
 variant that skips its share, about a quarter of the solve.
 
+### Presets
+
+A preset is every `light*` preference, by prefix, so a new setting joins without
+being listed. The user's own are in `localStorage` under `fluoddity.lightPresets`,
+shared by the studio and Sand and untouched by restoring defaults. The built-in
+ones leave Light Quality alone, since it is about the machine. The dropdown works
+out its name from the settings, so nothing has to remember which preset is on.
+
 ### Not there yet
 
-Walls painted in the strafe field do not block light, and a glow painted per
-config or per material (rather than decided by the brain) has no setting.
+A glow painted per config or per material has no setting.
 
 ## The Camera field
 

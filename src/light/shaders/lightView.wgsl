@@ -17,13 +17,11 @@
 @group(0) @binding(4) var<storage, read> entities : array<Entity>;
 @group(0) @binding(5) var<storage, read> stats : array<u32, STATS_WORDS>;
 
-// How bright the air is when light surrounds it, against a lamp's own surface.
-const AIR : f32 = 0.35;
 // What one particle adds: a lamp showing its own colour, or matter catching light.
 const LAMP_ALPHA : f32 = 0.06;
 const MATTER_ALPHA : f32 = 0.10;
-// Moonlight: what is far from every lamp can still be made out, and clicked.
-const DARK_ALPHA : f32 = 0.005;
+// Moonlight at full: what is far from every lamp can still be made out.
+const MOON_ALPHA : f32 = 0.01;
 
 @fragment
 fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
@@ -32,7 +30,7 @@ fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
     let threads = textureSampleLevel(threads_texture, light_sampler, uv, 0.0).rgb;
-    return vec4f(AIR * light + u.look.z * threads, 1.0);
+    return vec4f(u.style.w * light + u.look.z * threads, 1.0);
 }
 
 struct SpriteOut {
@@ -56,7 +54,7 @@ fn vs_sprite(@builtin(vertex_index) vertex_id: u32,
     let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
     // Matter is half its own colour and half white, so that light which has been
     // turned to another hue still shows as that hue on whatever it lands on.
-    out.color = (DARK_ALPHA + LAMP_ALPHA * glow) * own
+    out.color = (MOON_ALPHA * u.shade.y + LAMP_ALPHA * glow) * own
         + MATTER_ALPHA * light * mix(vec3f(1.0), own, 0.5);
 
     // No velocity frame, unlike camBrush.wgsl: the kernel is round.

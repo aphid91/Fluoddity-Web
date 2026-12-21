@@ -153,6 +153,12 @@ test('the registry has the same 35 entries the desktop does, plus the web-only o
     'lightHaze',
     'lightShadows',
     'lightQuality',
+    'lightLamps',
+    'lightTint',
+    'lightTintHue',
+    'lightTintSaturation',
+    'lightMoonlight',
+    'lightAir',
   ];
   const ported = SETTINGS.filter((s) => !WEB_ONLY.includes(s.field));
   assert.equal(ported.length, 35);

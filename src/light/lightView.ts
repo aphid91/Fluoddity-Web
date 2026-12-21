@@ -38,6 +38,8 @@ export interface LightFrame {
   readonly settings: LightSettings;
   /** Whether the world wraps, and so whether light does. */
   readonly wraps: boolean;
+  /** The painted field, whose walls block light. */
+  readonly field: GPUTextureView;
 }
 
 interface Pipelines {
@@ -59,8 +61,12 @@ interface Sized {
   readonly finish: GPUBindGroup;
   readonly air: GPUBindGroup;
   readonly views: readonly [GPUTextureView, GPUTextureView];
-  /** Per canvas view, of which there are two: see `Camera.canvasGroups`. */
-  readonly resolve: WeakMap<GPUTextureView, GPUBindGroup>;
+  /**
+   * Per canvas view, of which there are two: see `Camera.canvasGroups`. Emptied
+   * when the painted field is replaced, which is what `field` is here to notice.
+   */
+  resolve: WeakMap<GPUTextureView, GPUBindGroup>;
+  field: GPUTextureView | null;
 }
 
 /** The groups that name the entity buffer, which a world rebuild replaces. */
@@ -158,7 +164,7 @@ export class LightView {
     const { sized } = bound;
 
     if (!this.solved) {
-      this.solve(encoder, pipelines, bound, frame);
+      this.solve(encoder, pipelines, bound, frame, frame.light);
       this.solved = true;
     }
 
@@ -188,6 +194,7 @@ export class LightView {
     pipelines: Pipelines,
     bound: Bound,
     frame: CameraFrame,
+    light: LightFrame,
   ): void {
     const { sized } = bound;
     const { width, height } = sized.solver.grid;
@@ -205,11 +212,11 @@ export class LightView {
     inject.setBindGroup(0, this.measureGroup(pipelines));
     inject.dispatchWorkgroups(1);
     inject.setPipeline(pipelines.resolve);
-    inject.setBindGroup(0, this.resolveGroup(pipelines, sized, frame.canvas));
+    inject.setBindGroup(0, this.resolveGroup(pipelines, sized, frame.canvas, light.field));
     inject.dispatchWorkgroups(across, down);
     inject.end();
 
-    sized.solver.encode(encoder, (frame.light?.settings.crossfire ?? 0) > 0);
+    sized.solver.encode(encoder, light.settings.crossfire > 0);
 
     const finish = encoder.beginComputePass({
       label: 'light-finish',
@@ -350,6 +357,7 @@ export class LightView {
         3: this.sampler,
       }),
       resolve: new WeakMap(),
+      field: null,
     };
     return this.sized;
   }
@@ -388,7 +396,12 @@ export class LightView {
     pipelines: Pipelines,
     sized: Sized,
     canvas: GPUTextureView,
+    field: GPUTextureView,
   ): GPUBindGroup {
+    if (sized.field !== field) {
+      sized.field = field;
+      sized.resolve = new WeakMap();
+    }
     let group = sized.resolve.get(canvas);
     if (group === undefined) {
       group = this.group('light-resolve', pipelines.resolve, {
@@ -399,6 +412,7 @@ export class LightView {
         5: { buffer: sized.solver.turning },
         6: canvas,
         7: this.sampler,
+        11: field,
       });
       sized.resolve.set(canvas, group);
     }

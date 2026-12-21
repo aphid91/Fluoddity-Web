@@ -139,7 +139,9 @@ export interface Preferences {
 
   // --- Light view. What each one does to the light is in
   // `light/lightUniforms.ts`; none of them does anything in the other views. ---
-  /** How readily an excited particle becomes a lamp. */
+  /** An INDEX into `DROPDOWN_MODES.lightLamps`: what decides who glows. */
+  readonly lightLamps: number;
+  /** How many particles, or cohorts, do. */
   readonly lightGlow: number;
   /** How far the trail field turns the hue of light crossing it. Signed. */
   readonly lightHueDrag: number;
@@ -149,6 +151,14 @@ export interface Preferences {
   readonly lightHaze: number;
   /** How much light each particle stops. */
   readonly lightShadows: number;
+  /** How brightly lit air shows. */
+  readonly lightAir: number;
+  /** How visible a particle is with no light on it. */
+  readonly lightMoonlight: number;
+  /** How far every particle's colour is pulled towards one, and which one. */
+  readonly lightTint: number;
+  readonly lightTintHue: number;
+  readonly lightTintSaturation: number;
   /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
   readonly lightQuality: number;
 
@@ -442,11 +452,17 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   bloomThreshold: 0.2,
   bloomIntensity: 0.1,
   bloomRadius: 1.0,
+  lightLamps: 0,
   lightGlow: 0.4,
   lightHueDrag: 1.0,
   lightCrossfire: 0.35,
   lightHaze: 0.3,
   lightShadows: 0.5,
+  lightAir: 0.35,
+  lightTint: 0,
+  lightTintHue: 0.08,
+  lightTintSaturation: 0.8,
+  lightMoonlight: 0.5,
   lightQuality: 0,
   drawSize: 0.01,
   drawPower: 2.5,
@@ -516,11 +532,17 @@ export const PREFERENCE_KINDS = {
   bloomThreshold: 'float',
   bloomIntensity: 'float',
   bloomRadius: 'float',
+  lightLamps: 'int',
   lightGlow: 'float',
   lightHueDrag: 'float',
   lightCrossfire: 'float',
   lightHaze: 'float',
   lightShadows: 'float',
+  lightAir: 'float',
+  lightTint: 'float',
+  lightTintHue: 'float',
+  lightTintSaturation: 'float',
+  lightMoonlight: 'float',
   lightQuality: 'int',
   drawSize: 'float',
   drawPower: 'float',

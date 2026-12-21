@@ -23,8 +23,10 @@
 import type { FolderApi } from 'tweakpane';
 import type { Status } from '../../orchestrator/commands.ts';
 import { type ControlBinding, addControl } from '../controls.ts';
-import { PREFS, grouped } from '../settingsSpec.ts';
+import { PREFS, grouped, settingFor } from '../settingsSpec.ts';
 import { addAdvancedToggle } from '../advancedToggle.ts';
+import { type LightPresetControl, addLightPresets } from '../lightPresetControl.ts';
+import { spanRow } from '../spanRow.ts';
 import { type SectionContext, type SectionHandle, bindingsOnly } from './section.ts';
 
 export function buildPreferencesSection(
@@ -35,6 +37,7 @@ export function buildPreferencesSection(
   const bindings: ControlBinding[] = [];
   /** Set by the calibrate button, so `refresh` can keep its label current. */
   let paintCalibrateButton: (() => void) | null = null;
+  let lightPresets: LightPresetControl | null = null;
   /**
    * The archive buttons' blades, hidden while Strong Logging is off.
    *
@@ -58,6 +61,18 @@ export function buildPreferencesSection(
   for (const [group, settings] of grouped(ctx.advanced, [PREFS])) {
     const sub = folder.addFolder({ title: group || 'Settings', expanded: true });
     (sub.element as HTMLElement).dataset['group'] = group;
+    // Above the sliders it moves, all of them at once.
+    if (group === 'Light') {
+      lightPresets = addLightPresets(sub, {
+        apply: (chosen) => {
+          for (const [field, value] of Object.entries(chosen)) {
+            const setting = settingFor(PREFS, field);
+            if (setting !== null) ctx.send({ kind: 'editSetting', setting, value });
+          }
+        },
+        help: (element, title, body) => ctx.tooltip.attach(element, { title, body }),
+      });
+    }
     for (const setting of settings) {
       bindings.push(addControl(sub, setting, status, ctx));
 
@@ -104,6 +119,8 @@ export function buildPreferencesSection(
       // The label carries the run's progress, so it changes every probe. Cheap:
       // `paintCalibrateButton` guards on the rendered string.
       paintCalibrateButton?.();
+      // Empty while the panel is shut; see below.
+      if ('lightGlow' in s.editPrefs) lightPresets?.refresh(s.editPrefs);
 
       // **READ FROM `editPrefs`, WHICH IS EMPTY WHILE THE PANEL IS SHUT** -- the
       // deliberate optimization in `settingsSources`. That makes the buttons
@@ -119,36 +136,6 @@ export function buildPreferencesSection(
       }
     },
   };
-}
-
-/**
- * Give a button blade the full row, and tag it for the DOM tests.
- *
- * **THE LABEL COLUMN IS COLLAPSED, and it has to be.** Tweakpane lays every
- * blade out as a fixed label cell beside a value cell, so a button renders in
- * the right-hand third of the row -- which clipped "Auto-calibrate Physics Rate"
- * to "Auto-calibrate Physics R". Every button here has a label wide enough to
- * care, because each is a sentence rather than a word.
- *
- * Found STRUCTURALLY, not by class name: Tweakpane's own classes are minified
- * (`controls.ts` explains at length why the tooling never depends on them), and
- * what is stable is that the label is the blade's first child cell and holds no
- * control. Same traversal `perfLabels.ts` uses, and it fails soft the same way --
- * a Tweakpane change costs the full width, never a crash.
- *
- * SHARED BY ALL THREE BUTTONS here rather than copied into each. It was written
- * once for Auto-calibrate and copied for the archive buttons, which is exactly
- * the point at which a private helper is cheaper than a third copy.
- */
-function spanRow(element: HTMLElement, settingId: string): void {
-  element.dataset['setting'] = settingId;
-  const cells = [...element.children].filter(
-    (cell): cell is HTMLElement => cell instanceof HTMLElement,
-  );
-  const label = cells.find((cell) => cell.querySelector('button') === null);
-  if (label !== undefined) label.style.display = 'none';
-  const value = cells.find((cell) => cell.querySelector('button') !== null);
-  if (value !== undefined) value.style.width = '100%';
 }
 
 /**

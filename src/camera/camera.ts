@@ -127,7 +127,8 @@ export interface CameraFrame {
    */
   readonly highlightedCohort?: number;
   /**
-   * What LIGHT mode needs besides: its settings, and whether the world wraps.
+   * What LIGHT mode needs besides: its settings, the painted walls, and
+   * whether the world wraps.
    * Optional because a caller that never offers the mode has nothing to say;
    * without it LIGHT draws as PARTICLES.
    */

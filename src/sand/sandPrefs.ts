@@ -41,6 +41,7 @@ import {
   WORLD,
   outsideMinMagnitude,
 } from '../ui/settingsSpec.ts';
+import { type LightPresetControl, addLightPresets } from '../ui/lightPresetControl.ts';
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
 import {
   ASSIGNABLE_WORLDS,
@@ -241,6 +242,7 @@ export class SandPrefs {
 
   private readonly prefValues: Record<string, unknown>;
   private committed: Preferences;
+  private lightPresets: LightPresetControl | null = null;
 
   private readonly configPage: TabPageApi;
   /** Rebuilt per selection. Bound to a copy of the selected square's config. */
@@ -504,6 +506,7 @@ ${body}`;
       if (folder === undefined) {
         folder = page.addFolder({ title: setting.group });
         folders.set(setting.group, folder);
+        if (setting.group === 'Light') this.buildLightPresets(folder);
       }
       this.bindPref(
         folder,
@@ -527,6 +530,22 @@ ${body}`;
     }
   }
 
+  private buildLightPresets(folder: FolderApi): void {
+    this.lightPresets = addLightPresets(folder, {
+      apply: (settings) => {
+        const next: Preferences = { ...this.committed, ...settings };
+        savePreferences(next);
+        // Redraws the sliders, which are bound to the mirror and not to this.
+        this.adoptPreferences(next);
+        this.callbacks.onChange(next);
+      },
+      help: (element, _title, body) => {
+        element.title = body;
+      },
+    });
+    this.lightPresets.refresh(this.prefValues);
+  }
+
   private bindPref(
     folder: FolderApi,
     field: string,
@@ -545,6 +564,7 @@ ${body}`;
       } as Preferences;
       const restart = requiresRestart(next, this.committed);
       this.committed = next;
+      this.lightPresets?.refresh(this.prefValues);
       savePreferences(next);
       if (restart) this.callbacks.onRestartRequired(next);
       else this.callbacks.onChange(next);
@@ -1287,6 +1307,7 @@ ${body}`;
     // The whole pane, because a world may have moved several preferences at
     // once and they are spread across every folder.
     this.pane.refresh();
+    this.lightPresets?.refresh(this.prefValues);
   }
 
   dispose(): void {

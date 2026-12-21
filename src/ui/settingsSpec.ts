@@ -234,6 +234,8 @@ export const DROPDOWN_MODES = {
   // imports, so the dependency runs one way (mobile -> registry) and a UI module
   // can never end up upstream of the registry.
   mobileMode: ['Auto', 'Always Touch', 'Always Desktop'],
+  // `LAMPS_*` in light/shaders/lightCommon.wgsl.
+  lightLamps: ['Brain Signal', 'Cohorts'],
   // Resolutions of the light grid. `LIGHT_RESOLUTIONS` in light/lightMath.ts has
   // the numbers, in this order.
   lightQuality: ['Auto', 'Very Low (128)', 'Low (256)', 'Medium (512)', 'High (1024)'],
@@ -905,14 +907,29 @@ export const SETTINGS: readonly Setting[] = [
   // Light view only. Each help text says so because the group is on screen
   // whichever view is.
   setting({
+    field: 'lightLamps',
+    label: 'Lamps',
+    tier: BASIC,
+    source: PREFS,
+    kind: CHOICE,
+    lo: 0,
+    hi: 1,
+    help:
+      '(Light View) Which particles glow. Brain Signal: those with the strongest ' +
+      'signals, which changes from moment to moment. Cohorts: whole cohorts, ' +
+      'evenly spread, and the others stay dark.',
+    group: 'Light',
+    options: DROPDOWN_MODES.lightLamps,
+  }),
+  setting({
     field: 'lightGlow',
     label: 'Glow',
     tier: BASIC,
     source: PREFS,
     kind: SLIDER,
     help:
-      '(Light View) How many particles are lamps. The ones with the strongest brain ' +
-      'signals glow first; at the top, every particle does.',
+      '(Light View) How many particles, or cohorts, are lamps. At the top, all of ' +
+      'them are.',
     group: 'Light',
   }),
   setting({
@@ -940,14 +957,67 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light',
   }),
   setting({
+    field: 'lightTint',
+    label: 'Tint',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Pulls every particle towards a single color. At the top, any ' +
+      'other color you see is Hue Drag.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightTintHue',
+    label: 'Tint Hue',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) The color Tint pulls towards: 0 is red, a third is green, two ' +
+      'thirds is blue.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightTintSaturation',
+    label: 'Tint Saturation',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help: '(Light View) How pure the Tint color is. At 0 it is white.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightMoonlight',
+    label: 'Moonlight',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How visible particles are where no light reaches. At 0 they ' +
+      'are pure silhouettes.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightAir',
+    label: 'Air Glow',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How brightly the light shows in the air between particles. ' +
+      'Unlike Haze, it does not change how far the light travels.',
+    group: 'Light',
+  }),
+  setting({
     field: 'lightHaze',
     label: 'Haze',
     tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     help:
-      '(Light View) How thick the air is. Thicker air shows more of the light ' +
-      'crossing it, and lets it travel less far.',
+      '(Light View) How thick the air is. The thicker it is, the less far light ' +
+      'travels.',
     group: 'Light',
   }),
   setting({

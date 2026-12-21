@@ -20,7 +20,9 @@ import type { LightGrid } from './lightMath.ts';
 
 /** What the user controls. Preferences, not part of a config. */
 export interface LightSettings {
-  /** 0..1: how readily an excited particle becomes a lamp. */
+  /** An index into `DROPDOWN_MODES.lightLamps`: what decides who glows. */
+  readonly lamps: number;
+  /** 0..1: how many do. */
   readonly glow: number;
   /** Signed: how far the trail field turns the hue of light crossing it. */
   readonly hueDrag: number;
@@ -30,6 +32,16 @@ export interface LightSettings {
   readonly haze: number;
   /** 0..1: how much light each particle stops. */
   readonly shadows: number;
+  /** 0..1: how brightly lit air shows. */
+  readonly air: number;
+  /** 0..1: how far every particle's colour is pulled towards one. */
+  readonly tint: number;
+  /** 0..1, round the wheel: which one. */
+  readonly tintHue: number;
+  /** 0..1: how pure a colour it is. */
+  readonly tintSaturation: number;
+  /** 0..1: how visible a particle is with no light on it. */
+  readonly moonlight: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
   readonly quality: number;
 }
@@ -37,11 +49,17 @@ export interface LightSettings {
 /** The settings as the app stores them. */
 export function lightSettingsFrom(prefs: Preferences): LightSettings {
   return {
+    lamps: prefs.lightLamps,
     glow: prefs.lightGlow,
     hueDrag: prefs.lightHueDrag,
     crossfire: prefs.lightCrossfire,
     haze: prefs.lightHaze,
     shadows: prefs.lightShadows,
+    air: prefs.lightAir,
+    tint: prefs.lightTint,
+    tintHue: prefs.lightTintHue,
+    tintSaturation: prefs.lightTintSaturation,
+    moonlight: prefs.lightMoonlight,
     quality: prefs.lightQuality,
   };
 }
@@ -54,16 +72,18 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 720 bytes.
+ * `LightUniforms` -- 752 bytes.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
  *   grid       : vec4i      offset 32   width, height, entity count, color mode
  *   medium     : vec4f      offset 48   haze, shadow, glowing fraction, cohort
  *   look       : vec4f      offset 64   hue turn per pixel (xy), crossfire, sprite size
- *   swatches   : vec4f[40]  offset 80
+ *   style      : vec4f      offset 80   tint, its hue, who glows, air
+ *   shade      : vec4f      offset 96   the tint's saturation, moonlight
+ *   swatches   : vec4f[40]  offset 112
  */
-export const LIGHT_UNIFORM_SIZE = 80 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = 112 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -130,6 +150,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     ],
     16,
   );
-  writeSwatches(f32, 20, inputs.swatches);
+  f32.set([settings.tint, settings.tintHue, settings.lamps, settings.air], 20);
+  f32.set([settings.tintSaturation, settings.moonlight, 0, 0], 24);
+  writeSwatches(f32, 28, inputs.swatches);
   return buffer;
 }

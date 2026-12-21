@@ -111,11 +111,15 @@ test('every registry entry routes to a source that actually accepts it', () => {
     // legal for the kind. A bool must be read off the defaults and negated
     // rather than hardcoded to `true`: `bloomEnabled` already defaults to
     // `true`, so a fixed `true` is a legitimate no-op and the assertion below
-    // would report a routing bug that is not there.
+    // would report a routing bug that is not there. A choice is an index, so its
+    // midpoint is rounded UP: truncated, two options would give the first again.
+    const middle = (setting.lo + setting.hi) / 2 + 0.0001;
     const value: number | boolean =
       setting.kind === 'bool'
         ? DEFAULT_PREFERENCES[setting.field as keyof typeof DEFAULT_PREFERENCES] !== true
-        : (setting.lo + setting.hi) / 2 + 0.0001;
+        : setting.kind === 'choice'
+          ? Math.ceil(middle)
+          : middle;
     const result = applySettingEdit(sources, setting, value);
 
     if (result.kind === 'prefs') {

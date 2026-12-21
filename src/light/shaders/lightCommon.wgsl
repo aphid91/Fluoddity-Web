@@ -26,6 +26,11 @@ struct LightUniforms {
     // xy: radians of hue a pixel step turns in x and in y, in an average trail
     // z: crossfire gain   w: sprite size
     look       : vec4f,
+    // x: how far every particle's colour is pulled to one tint   y: its hue
+    // z: what decides who glows, a LAMPS_*   w: how brightly lit air shows
+    style      : vec4f,
+    // x: the tint's saturation   y: moonlight   zw: unused
+    shade      : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }
 
@@ -49,10 +54,17 @@ fn particle_color(e: Entity, mode: i32, entry: vec4f, highlighted: f32) -> vec3f
         dim = COHORT_DIM;
         saturation *= COHORT_WASH;
     }
-    return dim * hsv2rgb(vec3f(hue, saturation, 1.0));
+    let own = hsv2rgb(vec3f(hue, saturation, 1.0));
+    let tint = hsv2rgb(vec3f(u.style.y, u.shade.x, 1.0));
+    return dim * mix(own, tint, u.style.x);
 }
 
-// THE BRAIN DECIDES WHAT GLOWS. `col_params.x` is a raw output of the black box
+// WHO GLOWS. Either way `medium.z` is the fraction that do, of particles or of
+// cohorts. In step with `DROPDOWN_MODES.lightLamps`.
+const LAMPS_SIGNAL : f32 = 0.0;
+const LAMPS_COHORTS : f32 = 1.0;
+
+// BY SIGNAL, the brain decides. `col_params.x` is a raw output of the black box
 // whose scale is arbitrary and differs from rule to rule, so excitement is judged
 // by RANK: the most excited fraction of the population lights up, whatever the
 // numbers are. (Comparing with the average instead lets one loud cohort put out
@@ -65,6 +77,11 @@ fn excitement(e: Entity) -> f32 {
     return clamp(log2(max(abs(e_col_params(e).x), 1e-9)) + 12.0, 0.0, SIGNAL_OCTAVES);
 }
 fn particle_glow(e: Entity, threshold: f32) -> f32 {
+    if (u.style.z == LAMPS_COHORTS) {
+        // Whole cohorts, evenly spread: a fraction of 1/3 is every third.
+        let f = u.medium.z;
+        return select(0.0, 1.0, fract(e_col_params(e).y * f + 0.5 * f) < f);
+    }
     return smoothstep(threshold - 0.25, threshold, excitement(e));
 }
 

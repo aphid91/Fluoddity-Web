@@ -1735,6 +1735,7 @@ export class SandOrchestrator {
       light: {
         settings: lightSettingsFrom(prefs),
         wraps: this.system.wraps,
+        field: this.field.view(),
       },
     };
     this.camera.beginFrame(frame, 1);
