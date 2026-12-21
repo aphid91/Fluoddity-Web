@@ -175,6 +175,9 @@ const LAMP_ALPHA = 0.06;
 const MATTER_ALPHA = 0.1;
 const MOON_ALPHA = 0.01;
 
+/** Moonlight while a cohort is selected: only it glows, and the rest stay in sight. */
+const SELECTED_MOONLIGHT = 0.75;
+
 /**
  * `KINSHIP`: how much a thread's two lights being of one hue counts, at a full
  * Color Match. With particles' saturation, opposite hues then make no thread.
@@ -199,6 +202,7 @@ export interface LightUniformInputs {
   readonly grid: LightGrid;
   readonly entityCount: number;
   readonly colorMode: number;
+  /** The selected cohort, the only one to glow, or negative for none. */
   readonly highlightedCohort: number;
   readonly swatches: readonly SwatchAppearance[];
   readonly settings: LightSettings;
@@ -251,7 +255,7 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
       LAMP_ALPHA * settings.lampBrightness,
       MATTER_ALPHA * settings.bodyBrightness,
       settings.bodyColor,
-      MOON_ALPHA * settings.moonlight,
+      MOON_ALPHA * (inputs.highlightedCohort >= 0 ? SELECTED_MOONLIGHT : settings.moonlight),
     ],
     32,
   );

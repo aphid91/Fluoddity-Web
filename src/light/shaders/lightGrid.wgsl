@@ -86,7 +86,7 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
     let glow = particle_glow(e, gid.x);
     let bulk = DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH;
-    let color = glow * emitted(particle_color(e, u.grid.w, entry, u.medium.w));
+    let color = glow * emitted(particle_color(e, u.grid.w, entry));
 
     // Spread over the four pixels around it, so a particle drifting across the
     // grid slides rather than hops.

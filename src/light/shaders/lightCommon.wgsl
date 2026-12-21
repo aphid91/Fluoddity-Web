@@ -13,8 +13,6 @@ const MODE_COHORT: i32   = 1;
 const MODE_SWATCH: i32   = 2;
 const COHORT_COLOR_CONSTANT: f32 = 0.75;
 const SIGNAL_SATURATION: f32 = 0.8;
-const COHORT_DIM: f32 = 0.125;
-const COHORT_WASH: f32 = 0.25;
 
 // Offsets and what each lane means in physical units: lightUniforms.ts.
 struct LightUniforms {
@@ -22,7 +20,7 @@ struct LightUniforms {
     camera     : vec4f,   // xy: pan   z: zoom   w: reserved
     grid       : vec4i,   // xy: light grid size   z: entity count   w: color mode
     // x: haze, extinction per world unit   y: a particle's shadow, in widths of
-    // itself   z: extinction of a solid wall   w: highlighted cohort (< 0 none)
+    // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
     medium     : vec4f,
     // xy: radians of hue a pixel step turns in x and in y, in an average trail
     // z: crossfire gain   w: sprite size
@@ -53,7 +51,7 @@ fn hsv2rgb(c: vec3f) -> vec3f {
     return c.z * mix(K.xxx, clamp(p - K.xxx, vec3f(0.0), vec3f(1.0)), c.y);
 }
 
-fn particle_color(e: Entity, mode: i32, entry: vec4f, highlighted: f32) -> vec3f {
+fn particle_color(e: Entity, mode: i32, entry: vec4f) -> vec3f {
     let signals = e_col_params(e);
     var hue = entry.x;
     var saturation = entry.y;
@@ -62,13 +60,8 @@ fn particle_color(e: Entity, mode: i32, entry: vec4f, highlighted: f32) -> vec3f
         hue = entry.z * signal + entry.w;
         saturation = SIGNAL_SATURATION;
     }
-    var dim = 1.0;
-    if (highlighted >= 0.0 && signals.y != highlighted) {
-        dim = COHORT_DIM;
-        saturation *= COHORT_WASH;
-    }
     let own = hsv2rgb(vec3f(hue, saturation, 1.0));
-    return dim * mix(own, tint_color(), u.tint.x);
+    return mix(own, tint_color(), u.tint.x);
 }
 fn tint_color() -> vec3f { return hsv2rgb(vec3f(u.tint.y, u.tint.z, 1.0)); }
 
@@ -207,6 +200,10 @@ fn bands_crossed(k: i32, e: Entity, index: u32) -> f32 {
 }
 
 fn particle_glow(e: Entity, index: u32) -> f32 {
+    // A selected cohort is the only lamp, whatever the settings say. That is how
+    // Light view shows a selection, so nobody's colour is dimmed for it.
+    if (u.medium.w >= 0.0) { return select(0.0, 1.0, e_col_params(e).y == u.medium.w); }
+
     let lit = u.bands.y;
     var glow = 0.0;
     if (lit >= 1.0) { glow = 1.0; }

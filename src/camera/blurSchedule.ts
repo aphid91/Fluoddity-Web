@@ -163,6 +163,8 @@ export interface SettledView {
   readonly pan: readonly [number, number];
   readonly zoom: number;
   readonly mode: CameraMode;
+  /** The lit cohort: not a viewpoint, but as much a part of the picture. */
+  readonly highlightedCohort: number;
 }
 
 /**
@@ -186,7 +188,8 @@ export function settledViewMatches(a: SettledView | null, b: SettledView): boole
     a.pan[0] === b.pan[0] &&
     a.pan[1] === b.pan[1] &&
     a.zoom === b.zoom &&
-    a.mode === b.mode
+    a.mode === b.mode &&
+    a.highlightedCohort === b.highlightedCohort
   );
 }
 

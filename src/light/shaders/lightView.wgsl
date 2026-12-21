@@ -43,7 +43,7 @@ fn vs_sprite(@builtin(vertex_index) vertex_id: u32,
     if (e_is_dead(e)) { return out; }
 
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
-    let own = particle_color(e, u.grid.w, entry, u.medium.w);
+    let own = particle_color(e, u.grid.w, entry);
     let glow = particle_glow(e, instance_id);
     let uv = world_to_uv(e_pos(e), u.canvas_res.xy);
     let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;

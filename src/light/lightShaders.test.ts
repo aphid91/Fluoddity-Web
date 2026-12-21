@@ -34,7 +34,7 @@ const constant = (source: string, name: string): number => {
 test('a particle has the same colour as in Particles view', () => {
   for (const name of [
     'SWATCH_COLOR_COUNT', 'MODE_BEHAVIOR', 'MODE_COHORT', 'MODE_SWATCH',
-    'COHORT_COLOR_CONSTANT', 'COHORT_DIM', 'COHORT_WASH',
+    'COHORT_COLOR_CONSTANT',
   ]) {
     assert.equal(constant(view, name), constant(camBrush, name), name);
   }
@@ -44,6 +44,13 @@ test('a particle has the same colour as in Particles view', () => {
   assert.equal(
     hsv.exec(view)?.[0].replace(/\s+/g, ' '),
     hsv.exec(camBrush)?.[0].replace(/\s+/g, ' '),
+  );
+});
+
+test('a selected cohort is the only lamp, before any setting is read', () => {
+  assert.match(
+    view,
+    /fn particle_glow\([^)]*\) -> f32 \{\s*if \(u\.medium\.w >= 0\.0\) \{ return select\(0\.0, 1\.0, e_col_params\(e\)\.y == u\.medium\.w\); \}/,
   );
 });
 

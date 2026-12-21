@@ -83,6 +83,18 @@ test('nothing is remembered while paused', () => {
   assert.equal(rate(false), 0);
 });
 
+test('a selected cohort pins moonlight', () => {
+  const moonlight = (highlightedCohort: number, setting: number): number => {
+    const settings = { ...INPUTS.settings, moonlight: setting };
+    return new Float32Array(packLightUniforms({ ...INPUTS, highlightedCohort, settings }))[35]!;
+  };
+  const pinned = moonlight(-1, 0.75);
+  for (const setting of [0, 0.3, 1]) {
+    close(moonlight(0, setting), pinned);
+    close(moonlight(-1, setting), (pinned * setting) / 0.75);
+  }
+});
+
 test('drift adds to offset, going round', () => {
   const settings = { ...INPUTS.settings, offset: 0.75 };
   close(new Float32Array(packLightUniforms({ ...INPUTS, settings, drifted: 0.5 }))[24]!, 0.25);

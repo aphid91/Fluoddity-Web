@@ -891,6 +891,7 @@ export class Orchestrator implements CommandBus {
       pan: this.camera.state.pan,
       zoom: this.camera.state.zoom,
       mode: this.camera.state.mode,
+      highlightedCohort: frameState.highlightedCohort ?? NO_COHORT,
     };
     // A HELD FRAME RENDERS NOTHING, so anything that changes what the picture
     // should contain has to drop the still or the edit would be invisible until
