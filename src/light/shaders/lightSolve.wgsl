@@ -32,6 +32,12 @@
 // the other way, which is the `turn_back` in B: that one conjugate keeps `down`
 // the exact derivative of `up`.
 //
+// LAMPS MAY FACE A WAY (Headlights). What leaves a pixel then depends on the ray
+// it leaves along, which costs nothing here: F and B were never the same light to
+// begin with, and what ARRIVES is summed whatever sent it. The shortest rays have
+// eight directions and longer ones blend their neighbours, so a beam cannot be
+// much narrower than 45 degrees.
+//
 // HOST SIDE: lightSolver.ts (buffers, dispatch order), lightMath.ts (weights).
 // ============================================================================
 
@@ -41,8 +47,8 @@ struct Params {
     // x: rays (or pixels) to compute   y: this is the longest level
     // z: where the PARENT level's weights start in `cones`   w: reserved
     work  : vec4i,
-    // xy: half-step lengths, flat and steep, in columns   z: column width in
-    // world units   w: reserved
+    // xy: half-step lengths, flat and steep, in columns   zw: a pixel's size in
+    // world units, along the columns and across them
     shape : vec4f,
 }
 struct Frame {
@@ -54,7 +60,7 @@ struct Frame {
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
-@group(0) @binding(1) var<storage, read> turning : array<vec2f>;    // radians per pixel step in x and in y
+@group(0) @binding(1) var<storage, read> vectors : array<vec4f>;    // xy: radians per pixel step in x and in y   zw: `facing`
 @group(0) @binding(2) var<uniform> params : Params;
 @group(0) @binding(3) var<uniform> frame : Frame;
 @group(0) @binding(4) var<storage, read> cones : array<f32>;
@@ -191,14 +197,26 @@ fn write_arriving(index: i32, v: Arriving) {
 // ---------------------------------------------------------------------------
 
 struct Half {
-    light  : vec3f,   // leaving either end
+    F      : vec3f,   // light leaving its far end, and its near one
+    B      : vec3f,
     T      : vec3f,
     length : f32,
     lit    : f32,     // the length again, each part weighed by how dim arriving light is by then
 }
 
+/// How a lamp's light is shared out: what it gives off along `d`, against giving
+/// off the same all round. `facing` points where it faces, and is as long as the
+/// average cosine between its light and that. This is Henyey and Greenstein's
+/// scattering curve in the plane, picked because it averages exactly 1 over the
+/// circle, so aiming a lamp neither adds light nor loses it, but for the sixth at
+/// most by which eight directions miss the average of the sharpest beams.
+fn beam(facing: vec2f, d: vec2f) -> f32 {
+    let g2 = dot(facing, facing);
+    return (1.0 - g2) / (1.0 + g2 - 2.0 * dot(facing, d));
+}
+
 fn half_step(col: i32, rise: i32, row: i32) -> Half {
-    if (row >= rows()) { return Half(vec3f(0.0), vec3f(0.0), 0.0, 0.0); }
+    if (row >= rows()) { return Half(vec3f(0.0), vec3f(0.0), vec3f(0.0), 0.0, 0.0); }
     let i = grid_index(col, row);
     let s = scene[i];
     let steep = abs(rise);
@@ -210,9 +228,12 @@ fn half_step(col: i32, rise: i32, row: i32) -> Half {
     if (depth < 0.05) { mean = 1.0 - depth * (0.5 - depth * (1.0 / 6.0 - depth / 24.0)); }
     // A LINE INTEGRAL OF A VECTOR FIELD DOES NOT CARE THAT THE PATH IS A
     // STAIRCASE: v.dx + v.dy adds up exactly along it, so no length enters here.
-    let per_step = select(turning[i].yx, turning[i], params.level.y == 0);
+    let v = select(vectors[i].yxwz, vectors[i], params.level.y == 0);
+    let per_step = v.xy;
     let angle = 0.5 * (per_step.x + f32(rise) * per_step.y);
-    return Half(s.xyz * (depth * mean), t * vec3f(1.0, cos(angle), sin(angle)), length, length * mean);
+    let light = s.xyz * (depth * mean);
+    let ahead = normalize(vec2f(1.0, f32(rise)) * params.shape.zw);
+    return Half(light * beam(v.zw, ahead), light * beam(v.zw, -ahead), t * vec3f(1.0, cos(angle), sin(angle)), length, length * mean);
 }
 
 fn grid_index(col: i32, row: i32) -> i32 {
@@ -223,7 +244,7 @@ fn grid_index(col: i32, row: i32) -> i32 {
 fn step_ray(col: i32, rise: i32, row: i32) -> Ray {
     let p = half_step(col, rise, row);
     let q = half_step(col, rise, wrap_row(row + rise));
-    return join(Ray(p.light, p.light, p.T), Ray(q.light, q.light, q.T));
+    return join(Ray(p.F, p.B, p.T), Ray(q.F, q.B, q.T));
 }
 
 fn join_weight(length: i32, rise: i32, bend: i32) -> f32 {
@@ -378,17 +399,17 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
         // This pixel as the near half of a step...
         let m = read_arriving(slot(1, col, rise, row));
         let q = half_step(col, rise, wrap_row(row + rise));
-        light += me.lit * (m.near + cone * q.light + through(turn_back(q.T), m.far));
+        light += me.lit * (m.near + cone * q.B + through(turn_back(q.T), m.far));
         // ...and as the far half of the one that arrives here.
         let start = wrap_row(row - rise);
         let n = read_arriving(slot(1, col, rise, start));
         let p = half_step(col, rise, start);
-        light += me.lit * (n.far + cone * p.light + through(p.T, n.near));
+        light += me.lit * (n.far + cone * p.F + through(p.T, n.near));
 
         own += 4.0 * cone * (me.length - me.lit);
         if (CROSSFIRE) {
-            let near = add_pairs(pair(m.near, q.light), shorten_far(m.pairs, q.T), 1.0);
-            let far = add_pairs(pair(p.light, n.far), shorten_near(n.pairs, p.T), 1.0);
+            let near = add_pairs(pair(m.near, q.B), shorten_far(m.pairs, q.T), 1.0);
+            let far = add_pairs(pair(p.F, n.far), shorten_near(n.pairs, p.T), 1.0);
             // Two lights that cross here have crossed ALL of this pixel between
             // them, wherever in it they are measured: hence length, not `lit`.
             threads += me.length * (thread(shorten_far(near, me.T)) + thread(shorten_near(far, me.T)));

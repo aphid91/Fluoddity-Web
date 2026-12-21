@@ -41,7 +41,7 @@ test('every lane lands where the struct says', () => {
   const s = {
     ...INPUTS.settings,
     signal: 4, sensitivity: 3, signal2: 5, sensitivity2: -2,
-    offset: 0.25, ratio: 0.3, softness: 0.4, unlitGlow: 0.5,
+    offset: 0.25, ratio: 0.3, softness: 0.4, unlitGlow: 0.5, headlights: -0.5,
     strength: 2, air: 0.6, hueShift: 0.5, saturation: 1.5,
     bodyColor: 0.7, tint: 0.1, tintHue: 0.2, tintSaturation: 0.3, wallGlow: 1.1,
     afterglow: 0.75, threadContrast: 0.9,
@@ -49,7 +49,7 @@ test('every lane lands where the struct says', () => {
   const styled = new Float32Array(packLightUniforms({ ...INPUTS, settings: s }));
   const expected: Record<number, number[]> = {
     20: [4, 3, 5, -2], 24: [0.25, 0.3, 0.4, 0.5], 28: [2, 0.6, Math.PI, 1.5],
-    34: [0.7], 36: [0.1, 0.2, 0.3, 1.1], 40: [0.25, 0.9],
+    34: [0.7], 36: [0.1, 0.2, 0.3, 1.1], 40: [0.25, 0.9], 43: [-0.35],
   };
   for (const [at, values] of Object.entries(expected)) {
     values.forEach((v, i) => close(styled[Number(at) + i], v));

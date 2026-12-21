@@ -4,7 +4,8 @@
 //   survey   histograms of the signals that decide who glows
 //   measure  those histograms -> ranks, and an average trail
 //   splat    every particle adds its shadow, and its glow if it has one
-//   resolve  sums -> (source colour, extinction), and the trail field -> turning
+//   resolve  sums -> (source colour, extinction), and the trail field -> how it
+//            turns the light's hue
 //   finish   the solved light -> two filterable textures
 //
 // The grid covers the world exactly and is stored in canvas-texture order: row 0
@@ -15,12 +16,12 @@
 
 @group(0) @binding(0) var<uniform> u : LightUniforms;
 @group(0) @binding(1) var<storage, read> entities : array<Entity>;
-// Four per pixel: glow as (Y, Cx, Cy), then shadow. Fixed point, as WGSL has no
-// float atomics.
+// DEPOSITS per pixel: glow as (Y, Cx, Cy), shadow, then the way each lamp is
+// heading, times its Y. Fixed point, as WGSL has no float atomics.
 @group(0) @binding(2) var<storage, read_write> deposits : array<atomic<i32>>;
 @group(0) @binding(3) var<storage, read_write> stats : array<atomic<u32>, STATS_WORDS>;
 @group(0) @binding(4) var<storage, read_write> scene : array<vec4f>;
-@group(0) @binding(5) var<storage, read_write> turning : array<vec2f>;
+@group(0) @binding(5) var<storage, read_write> vectors : array<vec4f>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
 @group(0) @binding(7) var light_sampler : sampler;
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
@@ -35,6 +36,7 @@
 // Per pixel, how bright it has been lately.
 @group(0) @binding(15) var<storage, read_write> memory : array<f32>;
 
+const DEPOSITS : i32 = 6;
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
 // before it wraps.
 const DEPOSIT_SCALE : f32 = 1024.0;
@@ -85,8 +87,11 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
 
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
     let glow = particle_glow(e, gid.x);
+    let beamed = u.finish.w != 0.0;
     let bulk = DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH;
     let color = glow * emitted(particle_color(e, u.grid.w, entry));
+    // One at rest faces nowhere, and shines all round.
+    let facing = color.x * e_vel(e) / max(length(e_vel(e)), 1e-20);
 
     // Spread over the four pixels around it, so a particle drifting across the
     // grid slides rather than hops.
@@ -95,13 +100,17 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
         let pixel = vec2i(corner + o);
         if (any(pixel < vec2i(0)) || any(pixel >= u.grid.xy)) { continue; }
         let w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) * bulk;
-        let i = 4 * (pixel.y * u.grid.x + pixel.x);
+        let i = DEPOSITS * (pixel.y * u.grid.x + pixel.x);
         atomicAdd(&deposits[i + 3], i32(w));
         // Most particles are dark, and an atomic is the dear part of this loop.
         if (glow > 0.0) {
             atomicAdd(&deposits[i], i32(color.x * w));
             atomicAdd(&deposits[i + 1], i32(color.y * w));
             atomicAdd(&deposits[i + 2], i32(color.z * w));
+            if (beamed) {
+                atomicAdd(&deposits[i + 4], i32(facing.x * w));
+                atomicAdd(&deposits[i + 5], i32(facing.y * w));
+            }
         }
     }
 }
@@ -145,10 +154,11 @@ fn measure() {
 fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
-    let sum = vec4f(f32(atomicExchange(&deposits[4 * i], 0)),
-                    f32(atomicExchange(&deposits[4 * i + 1], 0)),
-                    f32(atomicExchange(&deposits[4 * i + 2], 0)),
-                    f32(atomicExchange(&deposits[4 * i + 3], 0))) / DEPOSIT_SCALE;
+    let at = DEPOSITS * i;
+    let sum = vec4f(f32(atomicExchange(&deposits[at], 0)),
+                    f32(atomicExchange(&deposits[at + 1], 0)),
+                    f32(atomicExchange(&deposits[at + 2], 0)),
+                    f32(atomicExchange(&deposits[at + 3], 0))) / DEPOSIT_SCALE;
 
     // Extinction is particles per unit area times how wide a shadow each casts.
     // Light and shadow come from the same matter: a pixel's source colour is its
@@ -174,6 +184,22 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let eased = mix(before, now, u.finish.x);
     scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
 
+    // Which way the pixel faces is the average heading of its light, so lamps going
+    // all ways, or beside a glowing wall, come out shining all round. Eased as the
+    // light is, by weighing it with the light it goes with.
+    var facing = vec2f(0.0);
+    let full = u.finish.w;
+    if (full != 0.0) {
+        let headings = vec2f(f32(atomicExchange(&deposits[at + 4], 0)),
+                             f32(atomicExchange(&deposits[at + 5], 0))) / DEPOSIT_SCALE;
+        let last = vectors[i].zw * length(vectors[i].zw) / (full * abs(full));
+        let heading = mix(last * before.x, headings * shadow, u.finish.x) / max(eased.x, 1e-9);
+        // Its length is how far they agree. In most crowds that is about a third,
+        // which would leave hardly a beam: the root makes more of it.
+        let agreement = min(length(heading), 1.0);
+        facing = full * sqrt(agreement) * heading / max(length(heading), 1e-9);
+    }
+
     let flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
     let every = max(vec2i(1), u.grid.xy / TRAIL_SAMPLES);
     if (all(vec2i(gid.xy) % every == vec2i(0))) {
@@ -183,7 +209,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // Trail strength differs tenfold between presets, so Hue Drag is measured in
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
-    turning[i] = u.look.xy * flow / average;
+    vectors[i] = vec4f(u.look.xy * flow / average, facing);
 }
 
 @compute @workgroup_size(8, 8)

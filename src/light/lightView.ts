@@ -97,6 +97,8 @@ const RANKS_SIZE = 514 * 4;
 const SURVEYED = 65536;
 /** Grid the machine is timed at before Auto picks one. */
 const PROBE_RESOLUTION = 256;
+/** Words per pixel that `splat` adds into. */
+const DEPOSITS = 6;
 /** `@workgroup_size(256)` in lightGrid.wgsl's `survey` and `splat`. */
 const SPLAT_WORKGROUP = 256;
 /** `@workgroup_size(8, 8)` in its two per-pixel kernels. */
@@ -364,7 +366,7 @@ export class LightView {
     const solver = new LightSolver(device, pipelines.solver, grid, [2 * half[0], 2 * half[1]]);
     const deposits = device.createBuffer({
       label: 'light-deposits',
-      size: grid.width * grid.height * 16,
+      size: grid.width * grid.height * DEPOSITS * 4,
       usage: GPUBufferUsage.STORAGE,
     });
     const memory = device.createBuffer({
@@ -445,7 +447,7 @@ export class LightView {
         2: { buffer: sized.deposits },
         3: stats,
         4: { buffer: sized.solver.scene },
-        5: { buffer: sized.solver.turning },
+        5: { buffer: sized.solver.vectors },
         6: canvas,
         7: this.sampler,
         11: field,

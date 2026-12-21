@@ -40,7 +40,8 @@ struct LightUniforms {
     // z: its saturation   w: glow of walls
     tint       : vec4f,
     // x: how much of a new frame's scene is taken up   y: crossfire's exponent
-    // z: how much of a new frame's light is remembered, for Light Received   w: unused
+    // z: how much of a new frame's light is remembered, for Light Received
+    // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }

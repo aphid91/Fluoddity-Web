@@ -1,7 +1,7 @@
 /**
  * The GPU side of the light solve: buffers, pipelines, and the order of passes.
  *
- * Reads `scene` and `turning`, writes `result`; what fills the first two and
+ * Reads `scene` and `vectors`, writes `result`; what fills the first two and
  * what looks at the last is `lightField.ts`'s business. The method is explained
  * in `shaders/lightSolve.wgsl` and the numbers come from `lightMath.ts`.
  *
@@ -109,8 +109,8 @@ export class LightSolver {
   readonly grid: LightGrid;
   /** Per pixel: source colour as (Y, C), and extinction per world unit. */
   readonly scene: GPUBuffer;
-  /** Per pixel: radians of hue per pixel step in x and in y. */
-  readonly turning: GPUBuffer;
+  /** Per pixel: radians of hue per pixel step in x and in y, then which way it shines. */
+  readonly vectors: GPUBuffer;
   /** Two vec4f per pixel: fluence and crossfire, both as (Y, C). */
   readonly result: GPUBuffer;
   readonly bytes: number;
@@ -142,7 +142,7 @@ export class LightSolver {
       return buffer;
     };
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
-    this.turning = make('turning', pixels * 8, STORAGE | COPY_DST);
+    this.vectors = make('vectors', pixels * 16, STORAGE | COPY_DST);
     this.result = make('result', pixels * 32, STORAGE | COPY_SRC);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     const unused = make('unused', 16);
@@ -188,7 +188,7 @@ export class LightSolver {
         new Int32Array(data).set([length, axis, cols, rows, count, longest, coneOffset(parent), 0]);
         // HALF a step each: a ray crossing a column is half in the pixel it enters
         // by and half in the one it leaves by.
-        new Float32Array(data).set([0.5 * flat, 0.5 * steep, step, 0], 8);
+        new Float32Array(data).set([0.5 * flat, 0.5 * steep, step, across], 8);
         device.queue.writeBuffer(params, 0, data);
         this.steps.push({
           entryPoint,
@@ -204,7 +204,7 @@ export class LightSolver {
         });
       };
 
-      const scene = { 0: this.scene, 1: this.turning };
+      const scene = { 0: this.scene, 1: this.vectors };
       for (let length = 2; length <= cols; length *= 2) {
         const below = length === 2 ? null : length / 2;
         add('up', length, rayCount(cols, rows, length), {

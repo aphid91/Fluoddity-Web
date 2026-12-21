@@ -1567,6 +1567,12 @@ nothing about the light, and the sprites are sharp however coarse it is.
   The table follows slowly, so a population that grows excited all at once flares.
 - **A selected cohort overrides all that**: it alone glows, and Moonlight is held at
   0.75 so the others stay in sight. That replaces the dimming Particles view does.
+- **Headlights** aim each lamp's light along its velocity, or behind it. A pixel
+  keeps the average heading of its light, whose length says how much they agree:
+  a crowd going all ways shines all round. (Its root is used: crowds mostly agree
+  by a third, which gave hardly a beam.) The total light stays the same to within
+  a sixth. Beams are at least about 45 degrees wide, because the solver's shortest
+  rays have eight directions. It adds about 6% to the solve, slider at zero or not.
 - **Light Received is a loop**: lamps change the light that chooses the lamps. Two
   things keep it from strobing. It reads a slow average (`memory`), and that is the
   ONLY delay: with ranks also following slowly the whole population pulsed. And

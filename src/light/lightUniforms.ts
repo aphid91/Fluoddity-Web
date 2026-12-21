@@ -38,6 +38,9 @@ export interface LightSettings {
   /** 0..1: how much the others glow all the same. */
   readonly unlitGlow: number;
 
+  /** -1..1: how far lamps shine the way they are heading, or if negative, behind. */
+  readonly headlights: number;
+
   // --- the light ---
   /** How strong it is, 1 being ordinary. */
   readonly strength: number;
@@ -99,6 +102,7 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     ratio: prefs.lightRatio,
     softness: prefs.lightSoftness,
     unlitGlow: prefs.lightUnlitGlow,
+    headlights: prefs.lightHeadlights,
     strength: prefs.lightStrength,
     air: prefs.lightAir,
     haze: prefs.lightHaze,
@@ -194,6 +198,13 @@ export function kinship(settings: LightSettings): number {
  */
 const FULL_HUE_DRAG = 25;
 
+/**
+ * The average cosine between a lamp's light and its heading, at full Headlights:
+ * nearly six times ordinary brightness ahead and a sixth behind. Narrower than
+ * the solver's eight directions can carry, and beams would jump between them.
+ */
+const FULL_BEAM = 0.7;
+
 /** How much of each frame's light goes into the slow average: about a second's. */
 const MEMORY = 0.03;
 
@@ -260,7 +271,15 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     32,
   );
   f32.set([settings.tint, settings.tintHue, settings.tintSaturation, settings.wallGlow], 36);
-  f32.set([1 - settings.afterglow, settings.threadContrast, inputs.running ? MEMORY : 0, 0], 40);
+  f32.set(
+    [
+      1 - settings.afterglow,
+      settings.threadContrast,
+      inputs.running ? MEMORY : 0,
+      FULL_BEAM * settings.headlights,
+    ],
+    40,
+  );
   writeSwatches(f32, 44, inputs.swatches);
   return buffer;
 }

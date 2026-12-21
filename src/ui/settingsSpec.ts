@@ -1068,6 +1068,19 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light Emitters',
   }),
   setting({
+    field: 'lightHeadlights',
+    label: 'Headlights',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -1.0,
+    hi: 1.0,
+    help:
+      '(Light View) Aims the light of each glowing particle the way it is ' +
+      'heading, or below zero, behind it. At 0 it shines all round.',
+    group: 'Light Emitters',
+  }),
+  setting({
     field: 'lightSoftness',
     label: 'Band Softness',
     tier: ADVANCED,

@@ -156,6 +156,8 @@ export interface Preferences {
   /** How gradually a band ends, and how much the unlit glow all the same. */
   readonly lightSoftness: number;
   readonly lightUnlitGlow: number;
+  /** How far lamps shine the way they are heading. Signed: below zero, behind. */
+  readonly lightHeadlights: number;
   /** How strong the light is, and how brightly lit air shows it. */
   readonly lightStrength: number;
   readonly lightAir: number;
@@ -494,6 +496,7 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightRatio: 0.16,
   lightSoftness: 0.1,
   lightUnlitGlow: 0,
+  lightHeadlights: 0,
   lightStrength: 1.0,
   lightAir: 0.35,
   lightHaze: 0.3,
@@ -593,6 +596,7 @@ export const PREFERENCE_KINDS = {
   lightRatio: 'float',
   lightSoftness: 'float',
   lightUnlitGlow: 'float',
+  lightHeadlights: 'float',
   lightStrength: 'float',
   lightAir: 'float',
   lightHaze: 'float',

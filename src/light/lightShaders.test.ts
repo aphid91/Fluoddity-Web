@@ -101,6 +101,7 @@ test('the host and the shaders agree on sizes', () => {
   assert.match(lightView, new RegExp(`RANKS_SIZE = ${constant(grid, 'RANK_WORDS')} \\* 4;`));
   assert.equal(constant(grid, 'RANK_WORDS'), 2 * (constant(grid, 'SIGNAL_BINS') + 1));
   assert.equal(constant(grid, 'STAT_SURVEYED'), 2 * constant(grid, 'SIGNAL_BINS'));
+  assert.equal(constant(lightView, 'DEPOSITS'), constant(grid, 'DEPOSITS'));
   assert.equal(constant(lightView, 'SURVEYED'), constant(grid, 'SURVEYED'));
   assert.match(grid, /@workgroup_size\(256\)\s*fn survey/);
   assert.match(grid, /@workgroup_size\(256\)\s*fn splat/);
@@ -115,6 +116,13 @@ test('the host and the shaders agree on sizes', () => {
   assert.equal(constant(solver, 'KEPT_BYTES'), 4 * constant(solve, 'KEPT_WORDS'));
   assert.match(solve, /arriving_words\(\) -> i32 \{ return select\(3, 7, CROSSFIRE\); \}/);
   assert.match(solver, /ARRIVING_BYTES = 28;/);
+});
+
+test('a beam leaves each end of a step the way that end faces', () => {
+  assert.match(solve, /return join\(Ray\(p\.F, p\.B, p\.T\), Ray\(q\.F, q\.B, q\.T\)\);/);
+  assert.match(solve, /Half\(light \* beam\(v\.zw, ahead\), light \* beam\(v\.zw, -ahead\)/);
+  // The axes trade places in the second pass, for both of the pixel's vectors.
+  assert.match(solve, /select\(vectors\[i\]\.yxwz, vectors\[i\], params\.level\.y == 0\)/);
 });
 
 test('light going back along a ray is turned back', () => {
