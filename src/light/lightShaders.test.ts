@@ -1,0 +1,96 @@
+/**
+ * Structural checks on Light view's shaders: what the host and the other camera
+ * modes assume about them. As in `camera/shaders/shaders.test.ts`, nothing here
+ * compiles WGSL, and everything runs on the EXPANDED source.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { resolveIncludes } from '../../tools/wgslInclude.ts';
+import { CAM_BRUSH_SWATCH_COUNT } from '../camera/cameraUniforms.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const sharedDir = path.join(here, '..', 'shaders');
+const expand = (...parts: string[]): string =>
+  resolveIncludes(path.join(here, ...parts), { sharedDir }).replace(/\/\/[^\n]*/g, '');
+
+const grid = expand('shaders', 'lightGrid.wgsl');
+const solve = expand('shaders', 'lightSolve.wgsl');
+const view = expand('shaders', 'lightView.wgsl');
+const camBrush = expand('..', 'camera', 'shaders', 'camBrush.wgsl');
+const host = (name: string): string => fs.readFileSync(path.join(here, name), 'utf8');
+
+const constant = (source: string, name: string): number => {
+  const match = new RegExp(`(?:const|let) ${name}\\s*(?::\\s*\\w+)?\\s*=\\s*([-\\d.]+)`).exec(source);
+  assert.ok(match, `${name} is declared`);
+  return Number(match[1]);
+};
+
+test('a particle has the same colour as in Particles view', () => {
+  for (const name of [
+    'SWATCH_COLOR_COUNT', 'MODE_BEHAVIOR', 'MODE_COHORT', 'MODE_SWATCH',
+    'COHORT_COLOR_CONSTANT', 'COHORT_DIM', 'COHORT_WASH',
+  ]) {
+    assert.equal(constant(view, name), constant(camBrush, name), name);
+  }
+  assert.match(camBrush, new RegExp(`var saturation = ${constant(view, 'SIGNAL_SATURATION')};`));
+  assert.equal(constant(view, 'SWATCH_COLOR_COUNT'), CAM_BRUSH_SWATCH_COUNT);
+  const hsv = /fn hsv2rgb[\s\S]*?\n\}/;
+  assert.equal(
+    hsv.exec(view)?.[0].replace(/\s+/g, ' '),
+    hsv.exec(camBrush)?.[0].replace(/\s+/g, ' '),
+  );
+});
+
+test('a sprite is the same shape as in Particles view', () => {
+  assert.match(camBrush, /gaussian\(centered, 0\.163\)/);
+  assert.match(view, /S2 : f32 = 0\.163 \* 0\.163/);
+});
+
+test('nothing in Light view flips y', () => {
+  for (const source of [grid, view]) {
+    assert.doesNotMatch(source, /clip\.y\s*=\s*-|1\.0\s*-\s*(in\.)?uv\.y/);
+  }
+  assert.match(view, /world_to_screen_ndc\(/);
+  assert.match(view, /screen_ndc_to_canvas_uv\(/);
+});
+
+test('dead particles neither glow, cast shadows nor draw', () => {
+  assert.match(grid, /fn splat[\s\S]*?if \(e_is_dead\(e\)\) \{ return; \}/);
+  assert.match(view, /fn vs_sprite[\s\S]*?if \(e_is_dead\(e\)\) \{ return out; \}/);
+});
+
+test('textures are sampled at an explicit level', () => {
+  for (const source of [grid, solve, view]) assert.doesNotMatch(source, /textureSample\(/);
+});
+
+test('the host and the shaders agree on sizes', () => {
+  const lightView = host('lightView.ts');
+  const solver = host('lightSolver.ts');
+  assert.match(lightView, new RegExp(`STATS_SIZE = ${constant(grid, 'STATS_WORDS')} \\* 4;`));
+  assert.equal(constant(grid, 'STAT_THRESHOLD'), constant(grid, 'SIGNAL_BINS'));
+  assert.match(grid, /@workgroup_size\(256\)\s*fn splat/);
+  assert.equal(constant(lightView, 'SPLAT_WORKGROUP'), 256);
+  assert.match(grid, /@workgroup_size\(8, 8\)\s*fn resolve/);
+  assert.match(grid, /@workgroup_size\(8, 8\)\s*fn finish/);
+  assert.equal(constant(lightView, 'PIXEL_WORKGROUP'), 8);
+  for (const entry of ['up', 'around', 'down', 'gather']) {
+    assert.match(solve, new RegExp(`@workgroup_size\\(256\\)\\s*fn ${entry}\\(`));
+  }
+  assert.equal(constant(solver, 'WORKGROUP'), 256);
+  assert.equal(constant(solver, 'KEPT_BYTES'), 4 * constant(solve, 'KEPT_WORDS'));
+  assert.match(solve, /arriving_words\(\) -> i32 \{ return select\(3, 7, CROSSFIRE\); \}/);
+  assert.match(solver, /ARRIVING_BYTES = 28;/);
+});
+
+test('light going back along a ray is turned back', () => {
+  // The conjugate that keeps `down` the exact derivative of `up`. Without it
+  // hue drag still looks plausible, and is wrong for half the light.
+  assert.match(solve, /fn turn_back\(T: vec3f\) -> vec3f \{ return vec3f\(T\.xy, -T\.z\); \}/);
+  assert.match(solve, /p\.B \+ through\(turn_back\(p\.T\), q\.B\)/);
+  assert.match(solve, /through\(turn_back\(q\.T\), m\.far\)/);
+});

@@ -33,6 +33,7 @@
 
 import type { Assembler } from '../assembler/assembler.ts';
 import type { Camera } from '../camera/camera.ts';
+import { lightSettingsFrom } from '../light/lightUniforms.ts';
 import type { CameraMode } from '../camera/cameraState.ts';
 import type { RenderTargets } from '../app/renderTargets.ts';
 import type { StrafeField } from '../strafeField/strafeField.ts';
@@ -1677,8 +1678,8 @@ export class SandOrchestrator {
   colorMode: ColorMode = DEFAULT_COLOR_MODE;
 
   /**
-   * Flip the camera between particles and the trail map. The Dev tab's View
-   * button. Like `colorMode`, the next frame reads it -- paused frames
+   * Move the camera to its next view: particles, light, trail map. The Dev
+   * tab's View button. Like `colorMode`, the next frame reads it -- paused frames
    * included -- so nothing else has to happen.
    */
   toggleCameraMode(): CameraMode {
@@ -1731,6 +1732,10 @@ export class SandOrchestrator {
       //
       // Written every frame regardless of the mode -- see `CameraFrame`.
       swatchColors: this.palette.appearanceForUpload(),
+      light: {
+        settings: lightSettingsFrom(prefs),
+        wraps: this.system.wraps,
+      },
     };
     this.camera.beginFrame(frame, 1);
     this.camera.clearAccumulator(encoder);

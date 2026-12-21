@@ -1,0 +1,268 @@
+/**
+ * The GPU side of the light solve: buffers, pipelines, and the order of passes.
+ *
+ * Reads `scene` and `turning`, writes `result`; what fills the first two and
+ * what looks at the last is `lightField.ts`'s business. The method is explained
+ * in `shaders/lightSolve.wgsl` and the numbers come from `lightMath.ts`.
+ *
+ * ## Memory
+ *
+ * `up` keeps one end of every ray at every level, which is what `down` reads
+ * back, and that is where the memory goes: 2 W H rays per level per axis, 12
+ * bytes each. Everything else is a pair of buffers that levels take turns in.
+ * The two passes (rays along x, then along y) reuse all of it.
+ *
+ * ## Every bind group is built once
+ *
+ * Nothing here depends on the camera, the particles or the frame, so `encode` is
+ * a walk down a list. Only `setWrap` varies, and it picks which entries run.
+ */
+
+import { timestampWrites } from '../gpu/passTimer.ts';
+import {
+  type LightGrid,
+  coneOffset,
+  coneTable,
+  rayCount,
+  stepLengths,
+} from './lightMath.ts';
+
+const WORKGROUP = 256;
+const KEPT_BYTES = 12;
+const OTHER_BYTES = 8;
+/** `arriving_words()` in the shader, in bytes, with Crossfire on. */
+const ARRIVING_BYTES = 28;
+const PARAMS_SIZE = 48;
+
+const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
+type EntryPoint = (typeof ENTRY_POINTS)[number];
+
+/** The four kernels, twice: tracking the light that passes through, and not. */
+export interface SolverPipelines {
+  readonly crossfire: Readonly<Record<EntryPoint, GPUComputePipeline>>;
+  readonly plain: Readonly<Record<EntryPoint, GPUComputePipeline>>;
+}
+
+export async function createSolverPipelines(
+  device: GPUDevice,
+  module: GPUShaderModule,
+): Promise<SolverPipelines> {
+  const layouts = {
+    up: layoutFor(device, 'up', [0, 1, 5, 6], [7, 8], [2, 3]),
+    around: layoutFor(device, 'around', [4, 5, 6], [10], [2, 3]),
+    down: layoutFor(device, 'down', [0, 1, 4, 5, 9], [10], [2, 3]),
+    gather: layoutFor(device, 'gather', [0, 1, 4, 9], [11], [2, 3]),
+  };
+  const build = async (crossfire: boolean): Promise<Record<EntryPoint, GPUComputePipeline>> => {
+    const built = await Promise.all(
+      ENTRY_POINTS.map((entryPoint) =>
+        device.createComputePipelineAsync({
+          label: `light-${entryPoint}`,
+          layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
+          compute: { module, entryPoint, constants: { CROSSFIRE: crossfire ? 1 : 0 } },
+        }),
+      ),
+    );
+    const [up, around, down, gather] = built;
+    return { up: up!, around: around!, down: down!, gather: gather! };
+  };
+  const [crossfire, plain] = await Promise.all([build(true), build(false)]);
+  return { crossfire, plain };
+}
+
+/**
+ * Explicit rather than `layout: 'auto'`, because the two pipeline sets share
+ * bind groups and automatic layouts are never interchangeable.
+ */
+function layoutFor(
+  device: GPUDevice,
+  label: string,
+  read: readonly number[],
+  write: readonly number[],
+  uniform: readonly number[],
+): GPUBindGroupLayout {
+  const entry = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({
+    binding,
+    visibility: GPUShaderStage.COMPUTE,
+    buffer: { type },
+  });
+  return device.createBindGroupLayout({
+    label: `light-${label}`,
+    entries: [
+      ...read.map((b) => entry(b, 'read-only-storage')),
+      ...write.map((b) => entry(b, 'storage')),
+      ...uniform.map((b) => entry(b, 'uniform')),
+    ],
+  });
+}
+
+interface Step {
+  readonly entryPoint: EntryPoint;
+  readonly group: GPUBindGroup;
+  readonly workgroups: number;
+  /** Only a Wrap world needs rays as long as itself. */
+  readonly wrapOnly: boolean;
+}
+
+export class LightSolver {
+  readonly grid: LightGrid;
+  /** Per pixel: source colour as (Y, C), and extinction per world unit. */
+  readonly scene: GPUBuffer;
+  /** Per pixel: radians of hue per pixel step in x and in y. */
+  readonly turning: GPUBuffer;
+  /** Two vec4f per pixel: fluence and crossfire, both as (Y, C). */
+  readonly result: GPUBuffer;
+  readonly bytes: number;
+
+  private readonly device: GPUDevice;
+  private readonly pipelines: SolverPipelines;
+  private readonly buffers: GPUBuffer[] = [];
+  private readonly frameUniforms: GPUBuffer;
+  private readonly steps: Step[] = [];
+  private wrap = false;
+
+  /** `worldSize` is the world's extent, which with `grid` fixes the pixel's shape. */
+  constructor(
+    device: GPUDevice,
+    pipelines: SolverPipelines,
+    grid: LightGrid,
+    worldSize: readonly [number, number],
+  ) {
+    this.device = device;
+    this.pipelines = pipelines;
+    this.grid = grid;
+    const { width, height } = grid;
+    const pixels = width * height;
+
+    const { STORAGE, UNIFORM, COPY_DST, COPY_SRC } = GPUBufferUsage;
+    const make = (label: string, size: number, usage = STORAGE): GPUBuffer => {
+      const buffer = device.createBuffer({ label: `light-${label}`, size, usage });
+      this.buffers.push(buffer);
+      return buffer;
+    };
+    this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
+    this.turning = make('turning', pixels * 8, STORAGE | COPY_DST);
+    this.result = make('result', pixels * 32, STORAGE | COPY_SRC);
+    this.frameUniforms = make('frame', 16, UNIFORM | COPY_DST);
+    const unused = make('unused', 16);
+
+    // The two axes, longest storage first: both share one set of buffers.
+    const pixel = [worldSize[0] / width, worldSize[1] / height] as const;
+    const axes = [
+      { cols: width, rows: height, step: pixel[0], across: pixel[1] },
+      { cols: height, rows: width, step: pixel[1], across: pixel[0] },
+    ] as const;
+    const largest = (length: number): number =>
+      Math.max(...axes.map((a) => (length <= a.cols ? rayCount(a.cols, a.rows, length) : 0)));
+
+    const kept = new Map<number, GPUBuffer>();
+    for (let length = 2; length <= Math.max(width, height); length *= 2) {
+      kept.set(length, make(`kept-${length}`, largest(length) * KEPT_BYTES));
+    }
+    const most = largest(1);
+    const other = [0, 1].map((i) => make(`other-${i}`, most * OTHER_BYTES));
+    const arriving = [0, 1].map((i) => make(`arriving-${i}`, most * ARRIVING_BYTES));
+    /** Neighbouring levels never share a buffer. */
+    const turn = (pair: readonly GPUBuffer[], length: number): GPUBuffer =>
+      pair[Math.log2(length) % 2]!;
+
+    axes.forEach(({ cols, rows, step, across }, axis) => {
+      const q = across / step;
+      const table = coneTable(cols, q);
+      const cones = make(`cones-${axis}`, table.byteLength, STORAGE | COPY_DST);
+      device.queue.writeBuffer(cones, 0, table);
+      const [flat, steep] = stepLengths(q);
+
+      const add = (
+        entryPoint: EntryPoint,
+        length: number,
+        count: number,
+        bindings: Readonly<Record<number, GPUBuffer>>,
+        parent = length,
+        wrapOnly = false,
+      ): void => {
+        const params = make(`params`, PARAMS_SIZE, UNIFORM | COPY_DST);
+        const data = new ArrayBuffer(PARAMS_SIZE);
+        const longest = 2 * length === cols ? 1 : 0;
+        new Int32Array(data).set([length, axis, cols, rows, count, longest, coneOffset(parent), 0]);
+        // HALF a step each: a ray crossing a column is half in the pixel it enters
+        // by and half in the one it leaves by.
+        new Float32Array(data).set([0.5 * flat, 0.5 * steep, step, 0], 8);
+        device.queue.writeBuffer(params, 0, data);
+        this.steps.push({
+          entryPoint,
+          wrapOnly,
+          workgroups: Math.ceil(count / WORKGROUP),
+          group: device.createBindGroup({
+            label: `light-${entryPoint}-${length}`,
+            layout: pipelines.crossfire[entryPoint].getBindGroupLayout(0),
+            entries: Object.entries({ ...bindings, 2: params, 3: this.frameUniforms }).map(
+              ([binding, buffer]) => ({ binding: Number(binding), resource: { buffer } }),
+            ),
+          }),
+        });
+      };
+
+      const scene = { 0: this.scene, 1: this.turning };
+      for (let length = 2; length <= cols; length *= 2) {
+        const below = length === 2 ? null : length / 2;
+        add('up', length, rayCount(cols, rows, length), {
+          ...scene,
+          5: below === null ? unused : kept.get(below)!,
+          6: below === null ? unused : turn(other, below),
+          7: kept.get(length)!,
+          8: turn(other, length),
+        }, length, length === cols);
+      }
+      add('around', cols, rayCount(cols, rows, cols), {
+        4: cones,
+        5: kept.get(cols)!,
+        6: turn(other, cols),
+        10: turn(arriving, cols),
+      }, cols, true);
+      for (let length = cols / 2; length >= 1; length /= 2) {
+        add('down', length, rayCount(cols, rows, length), {
+          ...scene,
+          4: cones,
+          5: length === 1 ? unused : kept.get(length)!,
+          9: turn(arriving, 2 * length),
+          10: turn(arriving, length),
+        }, 2 * length);
+      }
+      add('gather', 1, cols * rows, {
+        ...scene,
+        4: cones,
+        9: turn(arriving, 1),
+        11: this.result,
+      });
+    });
+
+    this.bytes = this.buffers.reduce((sum, b) => sum + b.size, 0);
+    this.setWrap(false);
+  }
+
+  /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
+  setWrap(wrap: boolean): void {
+    this.wrap = wrap;
+    this.device.queue.writeBuffer(this.frameUniforms, 0, new Int32Array([wrap ? 1 : 0, 0, 0, 0]));
+  }
+
+  encode(encoder: GPUCommandEncoder, crossfire: boolean): void {
+    const pipelines = crossfire ? this.pipelines.crossfire : this.pipelines.plain;
+    const pass = encoder.beginComputePass({
+      label: 'light-solve',
+      timestampWrites: timestampWrites('light-solve'),
+    });
+    for (const step of this.steps) {
+      if (step.wrapOnly && !this.wrap) continue;
+      pass.setPipeline(pipelines[step.entryPoint]);
+      pass.setBindGroup(0, step.group);
+      pass.dispatchWorkgroups(step.workgroups);
+    }
+    pass.end();
+  }
+
+  destroy(): void {
+    for (const buffer of this.buffers) buffer.destroy();
+  }
+}

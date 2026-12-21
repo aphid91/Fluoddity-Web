@@ -62,12 +62,14 @@ export const ZOOM_PER_SECOND = 2.2;
  *           view only implies. The DEFAULT: it is the more direct view of
  *           what the simulation is doing, and the only one that carries the
  *           per-particle colour signal.
+ * LIGHT     the particles as lamps and matter, lit by each other. See
+ *           docs/ARCHITECTURE.md, "Light view".
  *
  * An ORDERED ARRAY rather than an object, because the order *is* the
  * semantics: `nextCameraMode` cycles through it, mirroring the Python enum's
  * declaration-order `next()`. Reordering this changes what the toggle does.
  */
-export const CAMERA_MODES = ['trail', 'particles'] as const;
+export const CAMERA_MODES = ['trail', 'particles', 'light'] as const;
 
 export type CameraMode = (typeof CAMERA_MODES)[number];
 
@@ -256,7 +258,16 @@ export class CameraState {
     this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
   }
 
+  /** Through every mode in turn: the sand page's one View button. */
   toggleMode(): void {
     this.mode = nextCameraMode(this.mode);
+  }
+
+  /**
+   * To `view`, or back to particles if already there. A key per view rather
+   * than one that cycles, so that `M` means what it did before there were three.
+   */
+  toggleView(view: Exclude<CameraMode, 'particles'>): void {
+    this.mode = this.mode === view ? 'particles' : view;
   }
 }

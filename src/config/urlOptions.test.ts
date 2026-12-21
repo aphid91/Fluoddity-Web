@@ -217,6 +217,13 @@ test('the trail map offers nothing when it is ALREADY on', () => {
   assert.deepEqual(rows, []);
 });
 
+test('from Light view, only turning the trail map ON is a change', () => {
+  assert.deepEqual(describeChanges({ cameraMode: 'particles' }, DEFAULT_PREFERENCES, 'light'), []);
+  const rows = describeChanges({ cameraMode: 'trail' }, DEFAULT_PREFERENCES, 'light');
+  assert.equal(rows[0]?.from, 'Off');
+  assert.equal(rows[0]?.to, 'On');
+});
+
 test('the trail map can be offered in the On -> Off direction', () => {
   const rows = describeChanges({ cameraMode: 'particles' }, DEFAULT_PREFERENCES, 'trail');
 

@@ -69,6 +69,9 @@ export function buildTransportSection(
   folder.addButton({ title: 'Toggle Camera Mode' }).on('click', () => {
     ctx.send({ kind: 'toggleCameraMode' });
   });
+  folder.addButton({ title: 'Toggle Light View' }).on('click', () => {
+    ctx.send({ kind: 'toggleLightView' });
+  });
   folder.addButton({ title: 'Reset Camera' }).on('click', () => {
     ctx.send({ kind: 'resetCamera' });
   });

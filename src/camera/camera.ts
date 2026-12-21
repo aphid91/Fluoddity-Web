@@ -2,7 +2,7 @@
  * Camera: the view onto the simulation, and the temporal supersampler.
  * A port of `camera/camera.py`.
  *
- * Owns both ways of drawing the world:
+ * Owns every way of drawing the world:
  *
  *   TRAIL      a fullscreen pass that samples the canvas texture through the
  *              INVERSE camera transform. The quad never moves; each screen pixel
@@ -13,7 +13,11 @@
  *              vertex shader. Particles are world-sized, so they grow as you
  *              zoom in.
  *
- * Both modes share one transform (`coords.ts` + `common.wgsl`), so they agree
+ *   LIGHT      the particles again, but as lamps and matter lit by each other.
+ *              All of it lives in `light/lightView.ts`; this file only decides
+ *              when to call it, and draws PARTICLES until it is ready.
+ *
+ * All modes share one transform (`coords.ts` + `common.wgsl`), so they agree
  * pixel-for-pixel about where a world point lands. Toggling between them does
  * not shift the image -- which is the whole point of invariant 9, and the
  * cheapest available check that the port's flip decisions are right.
@@ -39,6 +43,7 @@
 
 import { compileModule } from '../gpu/shaderModule.ts';
 import { timestampWrites } from '../gpu/passTimer.ts';
+import { LightView, type LightFrame } from '../light/lightView.ts';
 import type { CameraState } from './cameraState.ts';
 import {
   ACCUMULATE_UNIFORM_SIZE,
@@ -121,6 +126,12 @@ export interface CameraFrame {
    * thread it through.
    */
   readonly highlightedCohort?: number;
+  /**
+   * What LIGHT mode needs besides: its settings, and whether the world wraps.
+   * Optional because a caller that never offers the mode has nothing to say;
+   * without it LIGHT draws as PARTICLES.
+   */
+  readonly light?: LightFrame;
 }
 
 export class Camera {
@@ -209,10 +220,16 @@ export class Camera {
    */
   private direct = false;
 
+  /** LIGHT mode. Costs two small buffers until the mode is first entered. */
+  private readonly light: LightView;
+  /** Whether this cycle draws it: decided once, in `beginFrame`. */
+  private lit = false;
+
   private constructor(device: GPUDevice, state: CameraState, targets: RenderTargets) {
     this.device = device;
     this.state = state;
     this.targets = targets;
+    this.light = new LightView(device);
 
     this.viewUniforms = device.createBuffer({
       label: 'CameraViewUniforms',
@@ -491,6 +508,10 @@ export class Camera {
       ),
     );
     queue.writeBuffer(this.accumUniforms, 0, packAccumulateUniforms(samples));
+    // The exception to "unconditionally" above: preparing LIGHT is what builds
+    // it. What it carries between frames is only eased towards, so anything left
+    // over from the last visit is gone within a few.
+    this.lit = this.state.mode === 'light' && this.light.prepare(frame, this.state);
   }
 
   /**
@@ -508,6 +529,9 @@ export class Camera {
    * rather than by two places tracking it separately.
    */
   canHold(): boolean {
+    // Not while LIGHT is still compiling: the frame drawn meanwhile shows
+    // particles, and holding it would keep the view from ever appearing.
+    if (this.state.mode === 'light' && !this.lit) return false;
     return this.samplesTaken > 0 && this.presented() !== null;
   }
 
@@ -575,10 +599,12 @@ export class Camera {
     const hdr = this.targets.hdr;
     if (hdr === null) return;
 
-    if (this.state.mode === 'particles') {
-      this.renderParticles(encoder, hdr, frame);
-    } else {
+    if (this.lit) {
+      this.light.render(encoder, hdr, frame);
+    } else if (this.state.mode === 'trail') {
       this.renderTrail(encoder, hdr, frame);
+    } else {
+      this.renderParticles(encoder, hdr, frame);
     }
     // A one-sample cycle presents the HDR target as it stands -- see `direct`.
     if (!this.direct) this.accumulate(encoder);
@@ -703,6 +729,7 @@ export class Camera {
   }
 
   destroy(): void {
+    this.light.destroy();
     this.viewUniforms.destroy();
     this.camBrushUniforms.destroy();
     this.accumUniforms.destroy();

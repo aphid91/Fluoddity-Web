@@ -234,6 +234,9 @@ export const DROPDOWN_MODES = {
   // imports, so the dependency runs one way (mobile -> registry) and a UI module
   // can never end up upstream of the registry.
   mobileMode: ['Auto', 'Always Touch', 'Always Desktop'],
+  // Resolutions of the light grid. `LIGHT_RESOLUTIONS` in light/lightMath.ts has
+  // the numbers, in this order.
+  lightQuality: ['Auto', 'Very Low (128)', 'Low (256)', 'Medium (512)', 'High (1024)'],
 } as const;
 
 // Bounds are fixed and generous rather than user-editable (adjustable slider
@@ -896,6 +899,80 @@ export const SETTINGS: readonly Setting[] = [
     help: 'Determines the size of the bloom halo',
     group: 'Display',
     revealsOn: 'bloomEnabled',
+  }),
+
+  // ================= PREFERENCES: Light =================
+  // Light view only. Each help text says so because the group is on screen
+  // whichever view is.
+  setting({
+    field: 'lightGlow',
+    label: 'Glow',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How many particles are lamps. The ones with the strongest brain ' +
+      'signals glow first; at the top, every particle does.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightHueDrag',
+    label: 'Hue Drag',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -2.0,
+    hi: 2.0,
+    help:
+      '(Light View) Light changes hue as it crosses the trails: one way travelling ' +
+      'with the flow, the other way against it. Zero leaves its color alone.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightCrossfire',
+    label: 'Crossfire',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Draws threads of light between lamps that can see each other, ' +
+      'strongest between lamps of similar color. Zero turns it off and is faster.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightHaze',
+    label: 'Haze',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How thick the air is. Thicker air shows more of the light ' +
+      'crossing it, and lets it travel less far.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightShadows',
+    label: 'Shadows',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help: '(Light View) How much light each particle blocks.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightQuality',
+    label: 'Light Quality',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: CHOICE,
+    lo: 0,
+    hi: 4,
+    help:
+      '(Light View, expensive) The resolution the light is computed at. Particles ' +
+      'are sharp at any setting. Each step up is about four times the work; Auto ' +
+      'picks one your GPU can keep up with.',
+    group: 'Light',
+    options: DROPDOWN_MODES.lightQuality,
   }),
 
   // ================= PREFERENCES: Behavior =================

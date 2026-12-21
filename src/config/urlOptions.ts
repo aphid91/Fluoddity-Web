@@ -566,7 +566,12 @@ export function describeChanges(
     });
   }
 
-  if (settings.cameraMode !== undefined && settings.cameraMode !== cameraMode) {
+  // Compared as "is the trail map up", which is all the parameter can say: from
+  // Light view, `trailmap=0` asks for nothing.
+  if (
+    settings.cameraMode !== undefined &&
+    (settings.cameraMode === 'trail') !== (cameraMode === 'trail')
+  ) {
     rows.push({
       key: 'cameraMode',
       label: 'Trail Map View',

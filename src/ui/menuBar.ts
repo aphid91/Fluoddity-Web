@@ -598,13 +598,19 @@ export class MenuBar {
     // these items have in common is the editor, not the camera.
     this.addMenu('Editor', (body) => {
       // "Toggle Trail-Map View", not "Toggle Camera Mode". The old name
-      // described the IMPLEMENTATION -- the camera has two modes -- and said
+      // described the IMPLEMENTATION -- the camera has modes -- and said
       // nothing about what the user would see. The command is unchanged.
       this.addItem(
         body,
         'Toggle Trail-Map View',
         () => this.opts.send({ kind: 'toggleCameraMode' }),
         'M',
+      );
+      this.addItem(
+        body,
+        'Toggle Light View',
+        () => this.opts.send({ kind: 'toggleLightView' }),
+        'L',
       );
       this.addItem(body, 'Reset View', () => this.opts.send({ kind: 'resetCamera' }), 'Home');
       // Under Reset View because both discard editor state you did not save --

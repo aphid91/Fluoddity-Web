@@ -54,6 +54,7 @@ import {
   type OverlayState,
   type ReticleStyle,
 } from '../assembler/assemblerUniforms.ts';
+import { lightSettingsDiffer, lightSettingsFrom } from '../light/lightUniforms.ts';
 import { Camera } from '../camera/camera.ts';
 import {
   CAM_BRUSH_SWATCH_COUNT,
@@ -871,6 +872,10 @@ export class Orchestrator implements CommandBus {
       // config with one cohort -- and reading the lit value regardless would
       // leave most of the screen dimmed for a stage that no longer exists.
       highlightedCohort: this.highlightEnabled ? this.highlight.cohort : NO_COHORT,
+      light: {
+        settings: lightSettingsFrom(this.prefs),
+        wraps: this.system.wraps,
+      },
     };
 
     // WHETHER THE SETTLED STILL SURVIVES THIS FRAME.
@@ -2276,13 +2281,18 @@ export class Orchestrator implements CommandBus {
         this.settledView = null;
         return;
 
-      // THE TWO DISCRETE CAMERA ACTS, and the only two recorded. Camera
+      // THE DISCRETE CAMERA ACTS, and the only ones recorded. Camera
       // MOVEMENT is a continuous per-frame value governed by a blur schedule
       // with no act to name, and is deliberately absent from the log
-      // (`CommandVisit` says why). These two are button presses like any other.
+      // (`CommandVisit` says why). These are button presses like any other.
       case 'toggleCameraMode':
         this.archive.recordCommand('toggleCameraMode', 'toggle camera mode');
-        this.camera.state.toggleMode();
+        this.camera.state.toggleView('trail');
+        return;
+
+      case 'toggleLightView':
+        this.archive.recordCommand('toggleLightView', 'toggle light view');
+        this.camera.state.toggleView('light');
         return;
 
       case 'resetCamera':
@@ -3165,6 +3175,9 @@ export class Orchestrator implements CommandBus {
     if (updated.oneClickSelection && !this.prefs.oneClickSelection) {
       this.clearHighlight();
     }
+    // Unlike brightness and bloom, which the assembler applies to whatever frame
+    // it is given, these change the frame itself: a held still would hide them.
+    if (lightSettingsDiffer(this.prefs, updated)) this.settledView = null;
     // STRONG LOGGING FLIPPING IS A SIDE EFFECT OF THE PREFERENCE, so it belongs
     // here for the reason `oneClickSelection`'s clear does: this is the one place
     // preferences change, and a second route would be a second thing to forget.

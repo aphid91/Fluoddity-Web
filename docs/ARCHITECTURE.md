@@ -445,7 +445,9 @@ world-sized (they grow as you zoom in), matching the original's feel. It is the
 default because it is the more direct view of what the simulation is doing, and
 the only one that carries the per-particle colour signal.
 
-Both modes consume the same transform, so they agree pixel-for-pixel about where
+`light` (web only) draws the same sprites lit by one another. See **Light view**.
+
+All modes consume the same transform, so they agree pixel-for-pixel about where
 a world point lands and toggling between them does not shift the image.
 
 ## Saving & loading
@@ -1108,6 +1110,8 @@ and falls back to rendering the frozen entities live (sharp, not blurred, which
 is the honest trade — a correct image of where you are looking beats a blurred
 one of where you were):
 
+- **a Light view setting**, which changes the frame itself rather than how it is
+  tonemapped;
 - **pan, zoom or a camera-mode flip** — compared exactly, with no epsilon: a
   tolerance would let a slow drag creep the view while a stale still stayed
   frozen on screen;
@@ -1524,6 +1528,82 @@ field's.
 - Bound to texture unit **1** (the canvas owns 0), passed into `advance()` per
   call rather than held by `ParticleSystem`, which must not reference another
   module.
+
+## Light view
+
+The particles as lamps, matter and shadow, with the light between them actually
+solved. Web only, `L` or `?camera=light`. Everything is in `src/light/`, owned by
+the Camera and built the first time the view is opened; until it is ready the
+Camera draws PARTICLES.
+
+| File | What it is |
+|---|---|
+| `lightMath.ts` | Grid shape, ray counts, angular weights. A pure leaf |
+| `lightUniforms.ts` | What each slider means in physical units, and the one uniform |
+| `lightSolver.ts`, `lightSolve.wgsl` | The solve: buffers and dispatch order; the kernels |
+| `lightGrid.wgsl` | Particles onto the grid before the solve, textures out of it after |
+| `lightView.ts`, `lightView.wgsl` | The class the Camera calls, and the drawing |
+
+Once per DISPLAYED frame (not per motion-blur sample): splat particles onto a
+grid over the **world**, solve, write two textures. Then per sample: a fullscreen
+pass of lit air, and the sprites, each lit by the light at its own position. The
+grid covers the world rather than the screen, so panning and zooming change
+nothing about the light, and the sprites are sharp however coarse it is.
+
+### What becomes what
+
+- **Lamps: the brain decides.** `|col_params.x|`, ranked against the population.
+  Glow is the *fraction* that lights up, found from a histogram on the GPU, so it
+  means the same for every rule. Comparing with the average was tried first: one
+  loud cohort raised it until nobody else could glow. The threshold follows
+  slowly, so a population that grows excited all at once flares.
+- **Shadows** are particle density times size. **Haze** is a uniform density, and
+  never zero (see the torus below).
+- **Hue Drag: the trail field turns the hue of light crossing it**, by the line
+  integral of the field along the ray. Light going the other way turns the other
+  way. Trail strength varies tenfold between presets, so it is divided by its own
+  measured average.
+- **Crossfire** draws the light that passes *through* each point on its way
+  between two lamps, favouring lamps of similar hue.
+
+### The solve
+
+The method is reciprocal holographic radiance cascades, from Orion Reed's
+[radiance](https://github.com/OrionReed/radiance); the implementation is
+independent. `lightSolve.wgsl`'s header explains it in full. In short: rays of
+one pixel are joined into rays of 2, 4, 8 … pixels (`up`), and then the same
+arithmetic is run backwards (`down`), which is backpropagation through a total,
+E, of every pair of pixels' light on each other. dE/d(light) at a pixel is the
+light reaching it. dE/d(transmittance) is the light passing through it, which is
+Crossfire, and costs only wider rays because `down` is already running.
+
+Two changes from the published method:
+
+- **Colour is a brightness and a complex number whose angle is the hue**, so a
+  ray's transmittance can turn it. The turn is conjugated for light going back.
+- **The world is a torus when it wraps.** Grid sides are powers of two whatever
+  the aspect (pixels go non-square instead), so a ray as long as the world ends
+  exactly where it started, and `around` closes the loop by following it for four
+  laps. Haze is what makes four enough. Without wrap, one extra opaque row stops
+  light leaving the top from entering at the bottom.
+
+**`down` must stay the exact derivative of `up`.** An error there still looks
+like light. If the algebra changes, check it numerically: nudge a pixel's source
+or transmittance, and compare the change in E with what `gather` reports. The
+present shader agrees with a float64 model to 0.2%, which is fp16's share.
+
+### Cost
+
+About 4x per step of Light Quality. On an RTX 5060 the solve is 0.8 ms at 256²
+and 3.2 ms at 512², and an Intel integrated GPU takes 15-19 ms at 256². Auto
+times a few solves when the view is first opened and picks 512², 256² or 128².
+Memory is 30 MB at 256² and four times that per step. Crossfire at zero uses a
+variant that skips its share, about a quarter of the solve.
+
+### Not there yet
+
+Walls painted in the strafe field do not block light, and a glow painted per
+config or per material (rather than decided by the brain) has no setting.
 
 ## The Camera field
 

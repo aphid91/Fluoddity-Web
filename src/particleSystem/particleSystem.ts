@@ -944,7 +944,7 @@ export class ParticleSystem {
 
   /** Index into the pre-built texture groups for the current state. */
   private textureGroupIndex(): readonly [number, number] {
-    const wrap = this.world.boundaryConditions === BC.WRAP ? 1 : 0;
+    const wrap = this.wraps ? 1 : 0;
     return [wrap, this.frontIsA ? 0 : 1];
   }
 
@@ -1048,6 +1048,11 @@ export class ParticleSystem {
    */
   reset(): void {
     this._frameCount = 0;
+  }
+
+  /** Whether what leaves one edge of the world comes back at the other. */
+  get wraps(): boolean {
+    return this.world.boundaryConditions === BC.WRAP;
   }
 
   /**

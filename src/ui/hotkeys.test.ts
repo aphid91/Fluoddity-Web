@@ -91,6 +91,12 @@ test('the moved colliders land on their chosen keys', () => {
   });
 });
 
+test('L toggles Light view', () => {
+  assert.deepEqual(matchHotkey(DEFAULT_HOTKEYS, 'KeyL', false)?.command, {
+    kind: 'toggleLightView',
+  });
+});
+
 test('the checkpoint and the share link are discriminated by shift', () => {
   // THE REGRESSION: the `KeyC` row carried no `shift` until the share link was
   // added, and an omitted `shift` means "don't care" -- so Shift+C set a

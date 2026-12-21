@@ -137,6 +137,21 @@ export interface Preferences {
   /** Spread of the blur kernel, in source-texel units. */
   readonly bloomRadius: number;
 
+  // --- Light view. What each one does to the light is in
+  // `light/lightUniforms.ts`; none of them does anything in the other views. ---
+  /** How readily an excited particle becomes a lamp. */
+  readonly lightGlow: number;
+  /** How far the trail field turns the hue of light crossing it. Signed. */
+  readonly lightHueDrag: number;
+  /** Strength of the threads where one lamp's light meets another's. */
+  readonly lightCrossfire: number;
+  /** How thick the air is. */
+  readonly lightHaze: number;
+  /** How much light each particle stops. */
+  readonly lightShadows: number;
+  /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
+  readonly lightQuality: number;
+
   // --- drawing (the Draw tool; the field itself arrives in Step 9) ---
   /** Airbrush gaussian sigma, in aspect-corrected canvas uv. */
   readonly drawSize: number;
@@ -427,6 +442,12 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   bloomThreshold: 0.2,
   bloomIntensity: 0.1,
   bloomRadius: 1.0,
+  lightGlow: 0.4,
+  lightHueDrag: 1.0,
+  lightCrossfire: 0.35,
+  lightHaze: 0.3,
+  lightShadows: 0.5,
+  lightQuality: 0,
   drawSize: 0.01,
   drawPower: 2.5,
   // Out/Diverge -- index 0 in BRUSH_MODES. THE DEFAULT IN EVERY TOOL, and the
@@ -495,6 +516,12 @@ export const PREFERENCE_KINDS = {
   bloomThreshold: 'float',
   bloomIntensity: 'float',
   bloomRadius: 'float',
+  lightGlow: 'float',
+  lightHueDrag: 'float',
+  lightCrossfire: 'float',
+  lightHaze: 'float',
+  lightShadows: 'float',
+  lightQuality: 'int',
   drawSize: 'float',
   drawPower: 'float',
   // An INDEX into `BRUSH_MODES`, so 'int' -- the same reasoning as `mobileMode`

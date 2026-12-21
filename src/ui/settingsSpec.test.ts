@@ -146,6 +146,13 @@ test('the registry has the same 35 entries the desktop does, plus the web-only o
     // No desktop equivalent: it only means anything between configs, which
     // sand runs together and the desktop never did.
     'trailWeight',
+    // No desktop equivalent: the desktop has no Light view.
+    'lightGlow',
+    'lightHueDrag',
+    'lightCrossfire',
+    'lightHaze',
+    'lightShadows',
+    'lightQuality',
   ];
   const ported = SETTINGS.filter((s) => !WEB_ONLY.includes(s.field));
   assert.equal(ported.length, 35);
@@ -349,7 +356,7 @@ test('grouped preserves declaration order and omits empty groups', () => {
   assert.deepEqual(
     advanced.map(([name]) => name),
     ['Population', 'Sensors', 'Forces', 'Trails', 'Appearance',
-     'Advanced', 'Simulation', 'Display', 'Behavior', 'Archive'],
+     'Advanced', 'Simulation', 'Display', 'Light', 'Behavior', 'Archive'],
   );
   // 'Trails' holds one ADVANCED entry, so Basic must not render it.
   const basic = grouped(false, [CONFIG, WORLD, PREFS]);

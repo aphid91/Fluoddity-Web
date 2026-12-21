@@ -630,15 +630,17 @@ ${body}`;
       this.callbacks.onMaxParticles(requested);
     });
 
-    // THE VIEW: particles or the trail map. A debugging view -- it is how a
-    // restored trail map is checked -- so it is neither persisted nor exported,
-    // and the button says which one is up so it cannot be left on unnoticed.
+    // THE VIEW: particles, light or the trail map. The last is a debugging view
+    // -- it is how a restored trail map is checked -- so the choice is neither
+    // persisted nor exported, and the button says which one is up so it cannot
+    // be left on unnoticed.
     const viewLabel = (mode: CameraMode): string =>
-      mode === 'trail' ? 'View: Trail map' : 'View: Particles';
+      ({ trail: 'View: Trail map', particles: 'View: Particles', light: 'View: Light' })[mode];
     const viewButton = page.addButton({ title: viewLabel('particles') });
     viewButton.element.title =
-      'Switch between the particle camera and the trail map. Useful for ' +
-      'checking that a world’s trails were restored. Not saved.';
+      'Switch between particles, particles lit by each other, and the trail map. ' +
+      'The last is useful for checking that a world’s trails were restored. ' +
+      'Not saved.';
     viewButton.on('click', () => {
       viewButton.title = viewLabel(this.callbacks.onToggleView());
     });

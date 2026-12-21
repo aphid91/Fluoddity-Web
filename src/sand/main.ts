@@ -1334,7 +1334,11 @@ async function main(): Promise<void> {
     },
     onToggleView: () => {
       const mode = orch.toggleCameraMode();
-      notify(mode === 'trail' ? 'Showing the trail map' : 'Showing particles');
+      notify(
+        { trail: 'Showing the trail map', particles: 'Showing particles', light: 'Showing light' }[
+          mode
+        ],
+      );
       return mode;
     },
     // The shipped-defaults workflow: tinker, export, drop the file over

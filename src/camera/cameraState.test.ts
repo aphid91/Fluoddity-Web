@@ -280,15 +280,27 @@ test('toggleMode cycles in declaration order', () => {
   const camera = new CameraState();
   assert.equal(camera.mode, 'particles');
   camera.toggleMode();
+  assert.equal(camera.mode, 'light');
+  camera.toggleMode();
   assert.equal(camera.mode, 'trail');
   camera.toggleMode();
   assert.equal(camera.mode, 'particles');
 });
 
+test('toggleView goes to its own view from anywhere, and back to particles', () => {
+  const camera = new CameraState();
+  camera.toggleView('light');
+  assert.equal(camera.mode, 'light');
+  camera.toggleView('trail');
+  assert.equal(camera.mode, 'trail');
+  camera.toggleView('trail');
+  assert.equal(camera.mode, 'particles');
+});
+
 test('nextCameraMode wraps over the ordered mode list', () => {
-  assert.deepEqual([...CAMERA_MODES], ['trail', 'particles']);
+  assert.deepEqual([...CAMERA_MODES], ['trail', 'particles', 'light']);
   assert.equal(nextCameraMode('trail'), 'particles');
-  assert.equal(nextCameraMode('particles'), 'trail');
+  assert.equal(nextCameraMode('light'), 'trail');
 });
 
 // reset() deliberately leaves mode alone -- which view you are looking through

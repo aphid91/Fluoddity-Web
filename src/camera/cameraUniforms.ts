@@ -135,8 +135,13 @@ export const SPRITE_SIZE = 1.5;
  */
 export const PARTICLE_ALPHA = 0.045;
 
-/** Write the 32-byte View block at offset 0. The one place that knows it. */
-function writeView(f32: Float32Array, view: CameraView): void {
+/**
+ * Write the 32-byte View block at offset 0. The one place that knows it.
+ *
+ * Exported, like `writeSwatches` below, for `light/lightUniforms.ts`: Light view
+ * is a third way of drawing the same particles through the same camera.
+ */
+export function writeView(f32: Float32Array, view: CameraView): void {
   f32[0] = view.canvasSize[0];
   f32[1] = view.canvasSize[1];
   f32[2] = view.windowSize[0];
@@ -231,23 +236,35 @@ export function packCamBrushUniforms(
   i32[12] = colorMode;
   f32[13] = highlightedCohort;
 
-  // The appearance table. A caller with fewer entries than slots leaves the
-  // rest at zero -- black with no signal response, which is what an unpainted
-  // material would render as anyway and is never reached: a particle can only
-  // carry the index of a slot it was painted from. Extra entries past the table
-  // are DROPPED rather than overflowing into whatever follows.
+  writeSwatches(f32, SWATCH_FLOAT_BASE, swatches);
+
+  return buffer;
+}
+
+/**
+ * Write the appearance table, starting `floatBase` floats in.
+ *
+ * A caller with fewer entries than slots leaves the rest at zero -- black with
+ * no signal response, which is what an unpainted material would render as anyway
+ * and is never reached: a particle can only carry the index of a slot it was
+ * painted from. Extra entries past the table are DROPPED rather than overflowing
+ * into whatever follows.
+ */
+export function writeSwatches(
+  f32: Float32Array,
+  floatBase: number,
+  swatches: readonly SwatchAppearance[],
+): void {
   const count = Math.min(swatches.length, CAM_BRUSH_SWATCH_COUNT);
   for (let i = 0; i < count; i++) {
     const swatch = swatches[i];
     if (swatch === undefined) continue;
-    const base = SWATCH_FLOAT_BASE + i * 4;
+    const base = floatBase + i * 4;
     f32[base + 0] = swatch.hue;
     f32[base + 1] = swatch.saturation;
     f32[base + 2] = swatch.colorSensitivity;
     f32[base + 3] = swatch.colorOffset;
   }
-
-  return buffer;
 }
 
 /**

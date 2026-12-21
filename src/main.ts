@@ -378,9 +378,9 @@ async function start(): Promise<void> {
     for (const change of accepted) {
       if (change.key === 'cameraMode') {
         // Not a preference: `CameraState.mode`. A TOGGLE is exact here because
-        // there are only two modes and the row exists only when the proposal
-        // differs from the live one -- so flipping lands on what was asked for,
-        // in either direction.
+        // the command switches the trail map on or off and the row exists only
+        // when the proposal differs from what is live -- so flipping lands on
+        // what was asked for, in either direction.
         orchestrator.dispatch({ kind: 'toggleCameraMode' });
         continue;
       }

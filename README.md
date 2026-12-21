@@ -75,11 +75,11 @@ check must reach before the first frame has to be here.
 |---|---|
 | `?debug` | The timing/pipeline readout overlay |
 | `?preset=<stem>` | Load a shipped preset by filename stem |
-| `?camera=trail\|particles` | Camera mode. **The mode toggle is a test** — see below |
+| `?camera=trail\|particles\|light` | Camera mode. **The mode toggle is a test** — see below |
 | `?zoom=<z>`, `?pan=<x>,<y>` | Camera transform, set before the first frame |
 | `?nopanel` | Suppress the Tweakpane panel |
 
-- **`?camera` is the flip test.** The two modes walk the same transform in
+- **`?camera` is the flip test.** `trail` and `particles` walk the same transform in
   opposite directions, so switching between them must not shift or mirror the
   image (`camera.py:14-18`). If it does, a Y flip is wrong. Also reachable from
   the panel's Toggle Camera Mode button; kept here because a screenshot
@@ -216,6 +216,7 @@ errors, but only in a browser, so the Node suite would never have seen them.
 | `src/selection/` | The click-to-adopt ordering, with no GPU and no Project type |
 | `src/camera/` | `cameraState` (pan/zoom/mode), `blurSchedule` and `cameraUniforms` (pure leaves), and `camera.ts` |
 | `src/camera/shaders/` | `camera.wgsl` (TRAIL), `camBrush.wgsl` (PARTICLES), `accumulate.wgsl` |
+| `src/light/` | Light view, the camera's third mode: `lightMath` and `lightUniforms` (pure leaves), `lightSolver.ts`, `lightView.ts`, and `shaders/`. See ARCHITECTURE.md, "Light view". The method is from Orion Reed's [radiance](https://github.com/OrionReed/radiance) |
 | `src/assembler/` | `bloomChain` and `assemblerUniforms` (pure leaves), `bloom.ts`, `assembler.ts` |
 | `src/assembler/shaders/` | `bloomDownsample.wgsl`, `bloomUpsample.wgsl`, `frameAssembly.wgsl` |
 | `src/orchestrator/` | `orchestrator.ts` (the frame loop and the wiring), `commands.ts` (the typed boundary), and the three command modules the desktop's mixins became |
@@ -749,7 +750,8 @@ rather than intercept a browser combination:
 |---|---|---|
 | `C` | Set checkpoint | Ctrl+C |
 | `V` | Load latest checkpoint | Ctrl+V |
-| `M` | Toggle camera mode | Tab |
+| `M` | Toggle camera mode (trail map) | Tab |
+| `L` | Toggle Light view | — |
 | `Z` / `Shift+Z` | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 
 The payoff: **no app hotkey ever calls `preventDefault` on a Ctrl combination**,

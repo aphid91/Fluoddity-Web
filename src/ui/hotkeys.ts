@@ -21,6 +21,7 @@
  *   | `C`       | setCheckpoint         | Ctrl+C      |
  *   | `V`       | loadLatestCheckpoint  | Ctrl+V      |
  *   | `M`       | toggleCameraMode      | Tab         |
+ *   | `L`       | toggleLightView       | --          |
  *   | `Z`       | undo                  | Ctrl+Z      |
  *   | `Shift+Z` | redo                  | Ctrl+Shift+Z / Ctrl+Y |
  *
@@ -183,6 +184,7 @@ export const DEFAULT_HOTKEYS: readonly Hotkey[] = [
 
   // --- camera. `M` for mode; Tab stays with the DOM ------------------------
   { code: 'KeyM', command: { kind: 'toggleCameraMode' } },
+  { code: 'KeyL', command: { kind: 'toggleLightView' } },
   { code: 'Home', command: { kind: 'resetCamera' } },
 
   // --- tools ---------------------------------------------------------------

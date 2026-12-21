@@ -89,6 +89,8 @@ export class WorldFormatError extends Error {
  *                   that, and handing someone pad control they never asked for
  *                   is exactly what the preference's default exists to prevent.
  *   strongLogging   a research switch
+ *   light*          Light view is a way of looking at any world, chosen by
+ *                   whoever is looking. Which VIEW is up does not travel either.
  *   resetOnBehaviorChange, oneClickSelection
  *                   studio interactions the sand modality does not have
  *

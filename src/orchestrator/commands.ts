@@ -319,7 +319,10 @@ export type Command =
   // --- simple ---
   | { readonly kind: 'reset' }
   | { readonly kind: 'togglePause' }
+  /** The trail map, or back to particles. */
   | { readonly kind: 'toggleCameraMode' }
+  /** Light view, or back to particles. */
+  | { readonly kind: 'toggleLightView' }
   | { readonly kind: 'resetCamera' }
   | { readonly kind: 'setMouseMode'; readonly mode: MouseMode }
   /**
