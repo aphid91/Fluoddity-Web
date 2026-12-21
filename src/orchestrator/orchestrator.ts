@@ -876,6 +876,7 @@ export class Orchestrator implements CommandBus {
         settings: lightSettingsFrom(this.prefs),
         wraps: this.system.wraps,
         field: this.strafeField.view(),
+        running: !this.paused,
       },
     };
 

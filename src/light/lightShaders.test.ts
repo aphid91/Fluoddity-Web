@@ -69,13 +69,18 @@ test('a wall blocks light where the overlay shows it as solid', () => {
   const overlay = expand('..', 'assembler', 'shaders', 'frameAssembly.wgsl');
   assert.equal(constant(grid, 'FIELD_OVERLAY_GAIN'), constant(overlay, 'FIELD_OVERLAY_GAIN'));
   // Walls are the field's rg, trails its ba; and Shadows does not thin a wall.
-  assert.match(grid, /length\(textureSampleLevel\(field_texture, canvas_sampler, uv, 0\.0\)\.rg\)/);
-  assert.match(grid, /\+ WALL_DENSITY \* wall \* wall\)/);
+  assert.match(grid, /let push = textureSampleLevel\(field_texture, light_sampler, uv, 0\.0\)\.rg;/);
+  assert.match(grid, /u\.medium\.x \+ sum\.w \* shadow \+ wall\)/);
 });
 
-test('who glows is chosen by the numbers the dropdown stores', () => {
-  assert.equal(DROPDOWN_MODES.lightLamps[constant(view, 'LAMPS_SIGNAL')], 'Brain Signal');
-  assert.equal(DROPDOWN_MODES.lightLamps[constant(view, 'LAMPS_COHORTS')], 'Cohorts');
+test('the signals are in the order of the dropdown', () => {
+  const names = [...view.matchAll(/const (SIGNAL_\w+) : i32 = (\d+);/g)]
+    .filter((m) => m[1] !== 'SIGNAL_BINS')
+    .map((m) => [m[1]!, Number(m[2])] as const);
+  assert.deepEqual(names.map(([, i]) => i), DROPDOWN_MODES.lightSignal.map((_, i) => i));
+  // Every one is read by the switch, but for the default.
+  for (const [name] of names.slice(1)) assert.match(view, new RegExp(`case ${name}: \\{`));
+  assert.equal(names[0]![0], 'SIGNAL_BRAIN_STRENGTH');
 });
 
 test('textures are sampled at an explicit level', () => {
@@ -86,7 +91,11 @@ test('the host and the shaders agree on sizes', () => {
   const lightView = host('lightView.ts');
   const solver = host('lightSolver.ts');
   assert.match(lightView, new RegExp(`STATS_SIZE = ${constant(grid, 'STATS_WORDS')} \\* 4;`));
-  assert.equal(constant(grid, 'STAT_THRESHOLD'), constant(grid, 'SIGNAL_BINS'));
+  assert.match(lightView, new RegExp(`RANKS_SIZE = ${constant(grid, 'RANK_WORDS')} \\* 4;`));
+  assert.equal(constant(grid, 'RANK_WORDS'), 2 * (constant(grid, 'SIGNAL_BINS') + 1));
+  assert.equal(constant(grid, 'STAT_SURVEYED'), 2 * constant(grid, 'SIGNAL_BINS'));
+  assert.equal(constant(lightView, 'SURVEYED'), constant(grid, 'SURVEYED'));
+  assert.match(grid, /@workgroup_size\(256\)\s*fn survey/);
   assert.match(grid, /@workgroup_size\(256\)\s*fn splat/);
   assert.equal(constant(lightView, 'SPLAT_WORKGROUP'), 256);
   assert.match(grid, /@workgroup_size\(8, 8\)\s*fn resolve/);

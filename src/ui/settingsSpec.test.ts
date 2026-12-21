@@ -57,6 +57,7 @@ import {
   makeSimulationConfig,
   makeWorldSettings,
 } from '../particleSystem/config.ts';
+import { LIGHT_FIELDS } from '../light/lightPresets.ts';
 import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
 
 /** A fully-populated config, so `in` sees every optional field. */
@@ -147,18 +148,7 @@ test('the registry has the same 35 entries the desktop does, plus the web-only o
     // sand runs together and the desktop never did.
     'trailWeight',
     // No desktop equivalent: the desktop has no Light view.
-    'lightGlow',
-    'lightHueDrag',
-    'lightCrossfire',
-    'lightHaze',
-    'lightShadows',
-    'lightQuality',
-    'lightLamps',
-    'lightTint',
-    'lightTintHue',
-    'lightTintSaturation',
-    'lightMoonlight',
-    'lightAir',
+    ...LIGHT_FIELDS,
   ];
   const ported = SETTINGS.filter((s) => !WEB_ONLY.includes(s.field));
   assert.equal(ported.length, 35);
@@ -362,7 +352,8 @@ test('grouped preserves declaration order and omits empty groups', () => {
   assert.deepEqual(
     advanced.map(([name]) => name),
     ['Population', 'Sensors', 'Forces', 'Trails', 'Appearance',
-     'Advanced', 'Simulation', 'Display', 'Light', 'Behavior', 'Archive'],
+     'Advanced', 'Simulation', 'Display', 'Light', 'Light Emitters', 'Light Color',
+     'Light Crossfire', 'Light Surfaces', 'Behavior', 'Archive'],
   );
   // 'Trails' holds one ADVANCED entry, so Basic must not render it.
   const basic = grouped(false, [CONFIG, WORLD, PREFS]);

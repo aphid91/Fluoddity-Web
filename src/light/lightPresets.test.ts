@@ -24,11 +24,12 @@ function fakeStorage(initial?: string) {
     setItem: (k: string, v: string) => void data.set(k, v),
   };
 }
+const OURS = BUILT_IN_PRESETS.map((p) => p.name);
 const NOW = { ...lightFieldsOf(DEFAULT_PREFERENCES), lightHaze: 0.77, lightQuality: 2 };
 
 test('a preset holds every Light setting there is', () => {
   assert.equal(LIGHT_FIELDS.length, Object.keys(lightSettingsFrom(DEFAULT_PREFERENCES)).length);
-  const inGroup = SETTINGS.filter((s) => s.group === 'Light').map((s) => s.field);
+  const inGroup = SETTINGS.filter((s) => s.group.startsWith('Light')).map((s) => s.field);
   assert.deepEqual([...LIGHT_FIELDS].sort(), inGroup.sort());
   assert.ok(LIGHT_FIELDS.every((k) => PREFERENCE_KEYS.includes(k)));
 });
@@ -46,11 +47,21 @@ test('built-in presets are complete but for quality, and in range', () => {
   }
 });
 
+test('presets saved before bands existed look as they did', () => {
+  const [old] = loadLightPresets(
+    fakeStorage('[{"name":"Old","settings":{"lightLamps":1,"lightGlow":0.5,"lightHaze":0.2}}]'),
+  );
+  assert.equal(old?.settings.lightSignal, 1);
+  assert.equal(old?.settings.lightRatio, 0.25);
+  assert.equal(old?.settings.lightHaze, 0.2);
+  assert.equal(old?.settings.lightSensitivity, 1);
+});
+
 test('what is saved is there after a reload, quality included', () => {
   const storage = fakeStorage();
   assert.ok(new LightPresets(storage).save('  My   look ', NOW));
   const again = new LightPresets(storage);
-  assert.deepEqual(again.names(), ['Default', 'Amber', 'My look']);
+  assert.deepEqual(again.names(), [...OURS, 'My look']);
   assert.deepEqual(again.pick('My look'), NOW);
   assert.equal(again.nameOf(NOW), 'My look');
 });
@@ -59,7 +70,7 @@ test('saving under the same name replaces, whatever its capitals', () => {
   const presets = new LightPresets(fakeStorage());
   presets.save('Mine', NOW);
   presets.save('mine', { ...NOW, lightHaze: 0.1 });
-  assert.deepEqual(presets.names(), ['Default', 'Amber', 'mine']);
+  assert.deepEqual(presets.names(), [...OURS, 'mine']);
   assert.equal(presets.pick('mine')?.lightHaze, 0.1);
 });
 
@@ -77,7 +88,7 @@ test('deleting removes that one, for good', () => {
   presets.save('B', NOW);
   assert.ok(presets.delete('A'));
   assert.equal(presets.isOwn('A'), false);
-  assert.deepEqual(new LightPresets(storage).names(), ['Default', 'Amber', 'B']);
+  assert.deepEqual(new LightPresets(storage).names(), [...OURS, 'B']);
 });
 
 test('the name follows the settings, and a built-in ignores quality', () => {
@@ -85,7 +96,7 @@ test('the name follows the settings, and a built-in ignores quality', () => {
   const defaults = lightFieldsOf(DEFAULT_PREFERENCES);
   assert.equal(presets.nameOf(defaults), 'Default');
   assert.equal(presets.nameOf({ ...defaults, lightQuality: 3 }), 'Default');
-  assert.equal(presets.nameOf({ ...defaults, lightGlow: 0.41 }), CUSTOM_NAME);
+  assert.equal(presets.nameOf({ ...defaults, lightRatio: 0.41 }), CUSTOM_NAME);
 });
 
 test('of two equal presets, the one picked is the one shown', () => {
@@ -104,7 +115,7 @@ test('two tabs do not lose each other’s presets', () => {
   const two = new LightPresets(storage);
   one.save('One', NOW);
   two.save('Two', NOW);
-  assert.deepEqual(two.names(), ['Default', 'Amber', 'One', 'Two']);
+  assert.deepEqual(two.names(), [...OURS, 'One', 'Two']);
 });
 
 test('bad storage loses at most the bad part', () => {
@@ -112,10 +123,10 @@ test('bad storage loses at most the bad part', () => {
     assert.deepEqual(loadLightPresets(fakeStorage(text)), [], text);
   }
   const [kept, ...rest] = loadLightPresets(
-    fakeStorage('[{"name":"Old","settings":{"lightGlow":0.9,"lightHaze":"x","nope":1}}]'),
+    fakeStorage('[{"name":"Old","settings":{"lightRatio":0.9,"lightHaze":"x","nope":1}}]'),
   );
   assert.deepEqual(rest, []);
-  assert.equal(kept?.settings.lightGlow, 0.9);
+  assert.equal(kept?.settings.lightRatio, 0.9);
   assert.equal(kept?.settings.lightHaze, DEFAULT_PREFERENCES.lightHaze);
   assert.equal('nope' in kept!.settings, false);
 });
@@ -125,6 +136,6 @@ test('a browser that will not store says so instead of pretending', () => {
   for (const storage of [null, full]) {
     const presets = new LightPresets(storage);
     assert.equal(presets.save('Mine', NOW), false);
-    assert.deepEqual(presets.names(), ['Default', 'Amber']);
+    assert.deepEqual(presets.names(), OURS);
   }
 });

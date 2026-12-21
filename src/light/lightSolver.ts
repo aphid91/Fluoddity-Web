@@ -15,7 +15,7 @@
  * ## Every bind group is built once
  *
  * Nothing here depends on the camera, the particles or the frame, so `encode` is
- * a walk down a list. Only `setWrap` varies, and it picks which entries run.
+ * a walk down a list. Only `setFrame` varies, and it picks which entries run.
  */
 
 import { timestampWrites } from '../gpu/passTimer.ts';
@@ -33,6 +33,7 @@ const OTHER_BYTES = 8;
 /** `arriving_words()` in the shader, in bytes, with Crossfire on. */
 const ARRIVING_BYTES = 28;
 const PARAMS_SIZE = 48;
+const FRAME_SIZE = 32;
 
 const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
@@ -143,7 +144,7 @@ export class LightSolver {
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
     this.turning = make('turning', pixels * 8, STORAGE | COPY_DST);
     this.result = make('result', pixels * 32, STORAGE | COPY_SRC);
-    this.frameUniforms = make('frame', 16, UNIFORM | COPY_DST);
+    this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     const unused = make('unused', 16);
 
     // The two axes, longest storage first: both share one set of buffers.
@@ -238,13 +239,19 @@ export class LightSolver {
     });
 
     this.bytes = this.buffers.reduce((sum, b) => sum + b.size, 0);
-    this.setWrap(false);
+    this.setFrame(false, 0);
   }
 
-  /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
-  setWrap(wrap: boolean): void {
+  /**
+   * Whether light leaving one edge comes back at the other, and how much
+   * Crossfire prefers lights of one hue. Before the encoder opens.
+   */
+  setFrame(wrap: boolean, kinship: number): void {
     this.wrap = wrap;
-    this.device.queue.writeBuffer(this.frameUniforms, 0, new Int32Array([wrap ? 1 : 0, 0, 0, 0]));
+    const data = new ArrayBuffer(FRAME_SIZE);
+    new Int32Array(data)[0] = wrap ? 1 : 0;
+    new Float32Array(data)[4] = kinship;
+    this.device.queue.writeBuffer(this.frameUniforms, 0, data);
   }
 
   encode(encoder: GPUCommandEncoder, crossfire: boolean): void {

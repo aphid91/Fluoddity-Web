@@ -6,7 +6,6 @@ import { LIGHT_FIELDS } from './lightPresets.ts';
 import {
   LIGHT_UNIFORM_SIZE,
   type LightUniformInputs,
-  glowingFraction,
   hazeDensity,
   lightSettingsDiffer,
   lightSettingsFrom,
@@ -24,6 +23,8 @@ const INPUTS: LightUniformInputs = {
     { hue: 0.5, saturation: 0.6, colorSensitivity: 0.7, colorOffset: 0.8 },
   ],
   settings: lightSettingsFrom(DEFAULT_PREFERENCES),
+  drifted: 0,
+  running: true,
 };
 const close = (a: number | undefined, b: number): void =>
   assert.ok(a !== undefined && Math.abs(a - b) < 1e-5 * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
@@ -36,10 +37,23 @@ test('every lane lands where the struct says', () => {
   assert.deepEqual([...f32.slice(0, 7)], [1600, 900, 800, 600, 0.25, -0.5, 3]);
   assert.deepEqual([...i32.slice(8, 12)], [512, 256, 300000, 1]);
   assert.equal(f32[15], 7);
-  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[28 + i], v));
-  const s = { ...INPUTS.settings, tint: 0.1, tintHue: 0.2, lamps: 1, air: 0.4, tintSaturation: 0.5, moonlight: 0.6 };
+  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[44 + i], v));
+  const s = {
+    ...INPUTS.settings,
+    signal: 4, sensitivity: 3, signal2: 5, sensitivity2: -2,
+    offset: 0.25, ratio: 0.3, softness: 0.4, unlitGlow: 0.5,
+    strength: 2, air: 0.6, hueShift: 0.5, saturation: 1.5,
+    bodyColor: 0.7, tint: 0.1, tintHue: 0.2, tintSaturation: 0.3, wallGlow: 1.1,
+    afterglow: 0.75, threadContrast: 0.9,
+  };
   const styled = new Float32Array(packLightUniforms({ ...INPUTS, settings: s }));
-  [0.1, 0.2, 1, 0.4, 0.5, 0.6].forEach((v, i) => close(styled[20 + i], v));
+  const expected: Record<number, number[]> = {
+    20: [4, 3, 5, -2], 24: [0.25, 0.3, 0.4, 0.5], 28: [2, 0.6, Math.PI, 1.5],
+    34: [0.7], 36: [0.1, 0.2, 0.3, 1.1], 40: [0.25, 0.9],
+  };
+  for (const [at, values] of Object.entries(expected)) {
+    values.forEach((v, i) => close(styled[Number(at) + i], v));
+  }
 });
 
 test('hue drag is per world distance, so a stretched pixel turns more along its length', () => {
@@ -62,9 +76,16 @@ test('haze never reaches zero, or light in a Wrap world would never stop', () =>
   assert.ok(hazeDensity(1) > hazeDensity(0.5));
 });
 
-test('glow runs from no lamps to all of them', () => {
-  assert.equal(glowingFraction(0), 0);
-  assert.equal(glowingFraction(1), 1);
+test('nothing is remembered while paused', () => {
+  const rate = (running: boolean): number =>
+    new Float32Array(packLightUniforms({ ...INPUTS, running }))[42]!;
+  assert.ok(rate(true) > 0);
+  assert.equal(rate(false), 0);
+});
+
+test('drift adds to offset, going round', () => {
+  const settings = { ...INPUTS.settings, offset: 0.75 };
+  close(new Float32Array(packLightUniforms({ ...INPUTS, settings, drifted: 0.5 }))[24]!, 0.25);
 });
 
 test('only a light setting counts as a light change', () => {

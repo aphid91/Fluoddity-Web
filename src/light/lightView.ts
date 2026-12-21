@@ -27,7 +27,12 @@ import { worldHalfExtent } from '../particleSystem/coords.ts';
 import type { CameraFrame } from '../camera/camera.ts';
 import { type LightGrid, autoResolution, gridFor, resolutionFor } from './lightMath.ts';
 import { LightSolver, type SolverPipelines, createSolverPipelines } from './lightSolver.ts';
-import { LIGHT_UNIFORM_SIZE, type LightSettings, packLightUniforms } from './lightUniforms.ts';
+import {
+  LIGHT_UNIFORM_SIZE,
+  type LightSettings,
+  kinship,
+  packLightUniforms,
+} from './lightUniforms.ts';
 
 import gridSource from './shaders/lightGrid.wgsl';
 import solveSource from './shaders/lightSolve.wgsl';
@@ -40,10 +45,13 @@ export interface LightFrame {
   readonly wraps: boolean;
   /** The painted field, whose walls block light. */
   readonly field: GPUTextureView;
+  /** Whether time is passing. Drift stands still when it is not. */
+  readonly running: boolean;
 }
 
 interface Pipelines {
   readonly solver: SolverPipelines;
+  readonly survey: GPUComputePipeline;
   readonly splat: GPUComputePipeline;
   readonly measure: GPUComputePipeline;
   readonly resolve: GPUComputePipeline;
@@ -57,39 +65,53 @@ interface Sized {
   readonly key: string;
   readonly solver: LightSolver;
   readonly deposits: GPUBuffer;
+  /** How bright each pixel has been lately: see `finish` in lightGrid.wgsl. */
+  readonly memory: GPUBuffer;
   readonly textures: readonly [GPUTexture, GPUTexture];
   readonly finish: GPUBindGroup;
   readonly air: GPUBindGroup;
   readonly views: readonly [GPUTextureView, GPUTextureView];
-  /**
-   * Per canvas view, of which there are two: see `Camera.canvasGroups`. Emptied
-   * when the painted field is replaced, which is what `field` is here to notice.
-   */
-  resolve: WeakMap<GPUTextureView, GPUBindGroup>;
-  field: GPUTextureView | null;
 }
 
-/** The groups that name the entity buffer, which a world rebuild replaces. */
-interface Bound {
-  readonly entities: GPUBuffer;
-  readonly sized: Sized;
+/** The groups that read the canvas, of which there are two: `Camera.canvasGroups`. */
+interface CanvasGroups {
+  readonly survey: GPUBindGroup;
   readonly splat: GPUBindGroup;
+  readonly resolve: GPUBindGroup;
   readonly sprites: GPUBindGroup;
 }
 
+/** What those groups were built from. A world rebuild replaces both. */
+interface Bound {
+  readonly sized: Sized;
+  readonly entities: GPUBuffer;
+  readonly field: GPUTextureView;
+  readonly groups: WeakMap<GPUTextureView, CanvasGroups>;
+}
+
 /** `STATS_WORDS` in lightCommon.wgsl, in bytes. */
-const STATS_SIZE = 69 * 4;
+const STATS_SIZE = 516 * 4;
+/** `RANK_WORDS`, likewise. */
+const RANKS_SIZE = 514 * 4;
+/** `SURVEYED` in lightGrid.wgsl. */
+const SURVEYED = 65536;
 /** Grid the machine is timed at before Auto picks one. */
 const PROBE_RESOLUTION = 256;
-/** `@workgroup_size(256)` in lightGrid.wgsl's `splat`. */
+/** `@workgroup_size(256)` in lightGrid.wgsl's `survey` and `splat`. */
 const SPLAT_WORKGROUP = 256;
 /** `@workgroup_size(8, 8)` in its two per-pixel kernels. */
 const PIXEL_WORKGROUP = 8;
+/**
+ * Seconds a displayed frame counts for. By the frame and not the clock, as the
+ * simulation is, so that an exported video drifts as the screen did.
+ */
+const FRAME_SECONDS = 1 / 60;
 
 export class LightView {
   private readonly device: GPUDevice;
   private readonly uniforms: GPUBuffer;
   private readonly stats: GPUBuffer;
+  private readonly ranks: GPUBuffer;
   private readonly sampler: GPUSampler;
 
   private loading: Promise<void> | null = null;
@@ -100,6 +122,8 @@ export class LightView {
   private sized: Sized | null = null;
   private bound: Bound | null = null;
   private solved = false;
+  /** Summed rather than worked out from a time, so changing Drift never jumps. */
+  private drifted = 0;
   private destroyed = false;
 
   constructor(device: GPUDevice) {
@@ -112,6 +136,11 @@ export class LightView {
     this.stats = device.createBuffer({
       label: 'light-stats',
       size: STATS_SIZE,
+      usage: GPUBufferUsage.STORAGE,
+    });
+    this.ranks = device.createBuffer({
+      label: 'light-ranks',
+      size: RANKS_SIZE,
       usage: GPUBufferUsage.STORAGE,
     });
     this.sampler = device.createSampler({
@@ -138,8 +167,11 @@ export class LightView {
     const aspect = frame.canvasSize[0] / frame.canvasSize[1];
     const resolution = resolutionFor(light.settings.quality) ?? this.autoResolution;
     const sized = this.size(this.pipelines, gridFor(resolution, aspect), frame.canvasSize);
-    this.bind(this.pipelines, sized, frame.entities);
-    sized.solver.setWrap(light.wraps);
+    this.bind(sized, frame.entities, light.field);
+    sized.solver.setFrame(light.wraps, kinship(light.settings));
+    if (light.running) {
+      this.drifted = (this.drifted + light.settings.drift * FRAME_SECONDS) % 1;
+    }
 
     this.device.queue.writeBuffer(
       this.uniforms,
@@ -152,6 +184,8 @@ export class LightView {
         highlightedCohort: frame.highlightedCohort ?? -1,
         swatches: frame.swatchColors ?? [],
         settings: light.settings,
+        drifted: this.drifted,
+        running: light.running,
       }),
     );
     return true;
@@ -162,9 +196,10 @@ export class LightView {
     const { pipelines, bound } = this;
     if (pipelines === null || bound === null || frame.light === undefined) return;
     const { sized } = bound;
+    const groups = this.canvasGroups(pipelines, bound, frame.canvas);
 
     if (!this.solved) {
-      this.solve(encoder, pipelines, bound, frame, frame.light);
+      this.solve(encoder, pipelines, sized, groups, frame.entityCount, frame.light);
       this.solved = true;
     }
 
@@ -184,7 +219,7 @@ export class LightView {
     pass.setBindGroup(0, sized.air);
     pass.draw(4);
     pass.setPipeline(pipelines.sprites);
-    pass.setBindGroup(0, bound.sprites);
+    pass.setBindGroup(0, groups.sprites);
     pass.draw(4, frame.entityCount);
     pass.end();
   }
@@ -192,11 +227,11 @@ export class LightView {
   private solve(
     encoder: GPUCommandEncoder,
     pipelines: Pipelines,
-    bound: Bound,
-    frame: CameraFrame,
+    sized: Sized,
+    groups: CanvasGroups,
+    entityCount: number,
     light: LightFrame,
   ): void {
-    const { sized } = bound;
     const { width, height } = sized.solver.grid;
     const across = Math.ceil(width / PIXEL_WORKGROUP);
     const down = Math.ceil(height / PIXEL_WORKGROUP);
@@ -205,14 +240,17 @@ export class LightView {
       label: 'light-inject',
       timestampWrites: timestampWrites('light-inject'),
     });
-    inject.setPipeline(pipelines.splat);
-    inject.setBindGroup(0, bound.splat);
-    inject.dispatchWorkgroups(Math.ceil(frame.entityCount / SPLAT_WORKGROUP));
+    inject.setPipeline(pipelines.survey);
+    inject.setBindGroup(0, groups.survey);
+    inject.dispatchWorkgroups(Math.ceil(Math.min(entityCount, SURVEYED) / SPLAT_WORKGROUP));
     inject.setPipeline(pipelines.measure);
     inject.setBindGroup(0, this.measureGroup(pipelines));
     inject.dispatchWorkgroups(1);
+    inject.setPipeline(pipelines.splat);
+    inject.setBindGroup(0, groups.splat);
+    inject.dispatchWorkgroups(Math.ceil(entityCount / SPLAT_WORKGROUP));
     inject.setPipeline(pipelines.resolve);
-    inject.setBindGroup(0, this.resolveGroup(pipelines, sized, frame.canvas, light.field));
+    inject.setBindGroup(0, groups.resolve);
     inject.dispatchWorkgroups(across, down);
     inject.end();
 
@@ -267,8 +305,9 @@ export class LightView {
         });
       const add = { srcFactor: 'one', dstFactor: 'one', operation: 'add' } as const;
 
-      const [solver, splat, measure, resolve, finish, air, sprites] = await Promise.all([
+      const [solver, survey, splat, measure, resolve, finish, air, sprites] = await Promise.all([
         createSolverPipelines(device, solve),
+        compute('survey'),
         compute('splat'),
         compute('measure'),
         compute('resolve'),
@@ -278,7 +317,7 @@ export class LightView {
       ]);
       await this.probe(solver);
       if (this.destroyed) return;
-      this.pipelines = { solver, splat, measure, resolve, finish, air, sprites };
+      this.pipelines = { solver, survey, splat, measure, resolve, finish, air, sprites };
     } catch (err) {
       console.error(`Light view is unavailable: ${String(err)}`);
     }
@@ -328,6 +367,11 @@ export class LightView {
       size: grid.width * grid.height * 16,
       usage: GPUBufferUsage.STORAGE,
     });
+    const memory = device.createBuffer({
+      label: 'light-memory',
+      size: grid.width * grid.height * 4,
+      usage: GPUBufferUsage.STORAGE,
+    });
     const texture = (label: string): GPUTexture =>
       device.createTexture({
         label,
@@ -342,13 +386,16 @@ export class LightView {
       key,
       solver,
       deposits,
+      memory,
       textures,
       views,
       finish: this.group('light-finish', pipelines.finish, {
         0: { buffer: this.uniforms },
+        4: { buffer: solver.scene },
         8: { buffer: solver.result },
         9: views[0],
         10: views[1],
+        15: { buffer: memory },
       }),
       air: this.group('light-air', pipelines.air, {
         0: { buffer: this.uniforms },
@@ -356,31 +403,65 @@ export class LightView {
         2: views[1],
         3: this.sampler,
       }),
-      resolve: new WeakMap(),
-      field: null,
     };
     return this.sized;
   }
 
-  private bind(pipelines: Pipelines, sized: Sized, entities: GPUBuffer): void {
-    if (this.bound?.entities === entities && this.bound.sized === sized) return;
-    this.bound = {
-      entities,
-      sized,
+  private bind(sized: Sized, entities: GPUBuffer, field: GPUTextureView): void {
+    const { bound } = this;
+    if (bound?.entities === entities && bound.sized === sized && bound.field === field) return;
+    this.bound = { sized, entities, field, groups: new WeakMap() };
+  }
+
+  private canvasGroups(
+    pipelines: Pipelines,
+    bound: Bound,
+    canvas: GPUTextureView,
+  ): CanvasGroups {
+    const known = bound.groups.get(canvas);
+    if (known !== undefined) return known;
+    const { sized, entities, field } = bound;
+    const uniforms = { buffer: this.uniforms };
+    const stats = { buffer: this.stats };
+    const ranks = { buffer: this.ranks };
+    // Last frame's light, for the signals that are about a particle's surroundings.
+    const around = { 6: canvas, 7: this.sampler, 12: sized.views[0], 13: sized.views[1] };
+    const groups: CanvasGroups = {
+      survey: this.group('light-survey', pipelines.survey, {
+        ...around,
+        0: uniforms,
+        1: { buffer: entities },
+        3: stats,
+      }),
       splat: this.group('light-splat', pipelines.splat, {
-        0: { buffer: this.uniforms },
+        ...around,
+        0: uniforms,
         1: { buffer: entities },
         2: { buffer: sized.deposits },
-        3: { buffer: this.stats },
+        14: ranks,
+      }),
+      resolve: this.group('light-resolve', pipelines.resolve, {
+        0: uniforms,
+        2: { buffer: sized.deposits },
+        3: stats,
+        4: { buffer: sized.solver.scene },
+        5: { buffer: sized.solver.turning },
+        6: canvas,
+        7: this.sampler,
+        11: field,
       }),
       sprites: this.group('light-sprites', pipelines.sprites, {
-        0: { buffer: this.uniforms },
+        0: uniforms,
         1: sized.views[0],
+        2: sized.views[1],
         3: this.sampler,
         4: { buffer: entities },
-        5: { buffer: this.stats },
+        5: ranks,
+        6: canvas,
       }),
     };
+    bound.groups.set(canvas, groups);
+    return groups;
   }
 
   private measured: GPUBindGroup | null = null;
@@ -388,35 +469,9 @@ export class LightView {
     this.measured ??= this.group('light-measure', pipelines.measure, {
       0: { buffer: this.uniforms },
       3: { buffer: this.stats },
+      14: { buffer: this.ranks },
     });
     return this.measured;
-  }
-
-  private resolveGroup(
-    pipelines: Pipelines,
-    sized: Sized,
-    canvas: GPUTextureView,
-    field: GPUTextureView,
-  ): GPUBindGroup {
-    if (sized.field !== field) {
-      sized.field = field;
-      sized.resolve = new WeakMap();
-    }
-    let group = sized.resolve.get(canvas);
-    if (group === undefined) {
-      group = this.group('light-resolve', pipelines.resolve, {
-        0: { buffer: this.uniforms },
-        2: { buffer: sized.deposits },
-        4: { buffer: sized.solver.scene },
-        3: { buffer: this.stats },
-        5: { buffer: sized.solver.turning },
-        6: canvas,
-        7: this.sampler,
-        11: field,
-      });
-      sized.resolve.set(canvas, group);
-    }
-    return group;
   }
 
   private group(
@@ -438,6 +493,7 @@ export class LightView {
     if (this.sized === null) return;
     this.sized.solver.destroy();
     this.sized.deposits.destroy();
+    this.sized.memory.destroy();
     for (const texture of this.sized.textures) texture.destroy();
     this.sized = null;
     this.bound = null;
@@ -448,5 +504,6 @@ export class LightView {
     this.releaseSized();
     this.uniforms.destroy();
     this.stats.destroy();
+    this.ranks.destroy();
   }
 }

@@ -120,7 +120,7 @@ export function buildPreferencesSection(
       // `paintCalibrateButton` guards on the rendered string.
       paintCalibrateButton?.();
       // Empty while the panel is shut; see below.
-      if ('lightGlow' in s.editPrefs) lightPresets?.refresh(s.editPrefs);
+      if ('lightRatio' in s.editPrefs) lightPresets?.refresh(s.editPrefs);
 
       // **READ FROM `editPrefs`, WHICH IS EMPTY WHILE THE PANEL IS SHUT** -- the
       // deliberate optimization in `settingsSources`. That makes the buttons

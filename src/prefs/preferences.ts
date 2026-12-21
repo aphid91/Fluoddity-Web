@@ -139,28 +139,61 @@ export interface Preferences {
 
   // --- Light view. What each one does to the light is in
   // `light/lightUniforms.ts`; none of them does anything in the other views. ---
-  /** An INDEX into `DROPDOWN_MODES.lightLamps`: what decides who glows. */
-  readonly lightLamps: number;
-  /** How many particles, or cohorts, do. */
-  readonly lightGlow: number;
+  /**
+   * INDICES into `DROPDOWN_MODES.lightSignal`: what about a particle decides whether
+   * it glows, and a second thing added to it.
+   */
+  readonly lightSignal: number;
+  readonly lightSignal2: number;
+  /** How many bands of lit and unlit each signal is cut into. Signed. */
+  readonly lightSensitivity: number;
+  readonly lightSensitivity2: number;
+  /** Slides the bands along; Drift does so by itself, in bands per second. */
+  readonly lightOffset: number;
+  readonly lightDrift: number;
+  /** The lit fraction of each band, and so of the population. */
+  readonly lightRatio: number;
+  /** How gradually a band ends, and how much the unlit glow all the same. */
+  readonly lightSoftness: number;
+  readonly lightUnlitGlow: number;
+  /** How strong the light is, and how brightly lit air shows it. */
+  readonly lightStrength: number;
+  readonly lightAir: number;
+  /** How thick the air is, and how much light each particle stops. */
+  readonly lightHaze: number;
+  readonly lightShadows: number;
+  /** How much of the last frame's lamps and shadows linger into this one. */
+  readonly lightAfterglow: number;
+  /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
+  readonly lightQuality: number;
   /** How far the trail field turns the hue of light crossing it. Signed. */
   readonly lightHueDrag: number;
-  /** Strength of the threads where one lamp's light meets another's. */
-  readonly lightCrossfire: number;
-  /** How thick the air is. */
-  readonly lightHaze: number;
-  /** How much light each particle stops. */
-  readonly lightShadows: number;
-  /** How brightly lit air shows. */
-  readonly lightAir: number;
-  /** How visible a particle is with no light on it. */
-  readonly lightMoonlight: number;
+  /** The light a lamp gives off, against its own colour. */
+  readonly lightHueShift: number;
+  readonly lightSaturation: number;
   /** How far every particle's colour is pulled towards one, and which one. */
   readonly lightTint: number;
   readonly lightTintHue: number;
   readonly lightTintSaturation: number;
-  /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
-  readonly lightQuality: number;
+  /**
+   * The threads where one lamp's light meets another's: how strong, how much
+   * alike in hue the two must be, and how much stronger bright ones are.
+   */
+  readonly lightCrossfire: number;
+  readonly lightKinship: number;
+  readonly lightThreadContrast: number;
+  /** How bright a lamp is itself, and matter with light on it. */
+  readonly lightLampBrightness: number;
+  readonly lightBodyBrightness: number;
+  /** How much of its own colour matter keeps under coloured light. */
+  readonly lightBodyColor: number;
+  /** How large particles are drawn, 1 being as in the other views. */
+  readonly lightSize: number;
+  /** How visible a particle is with no light on it. */
+  readonly lightMoonlight: number;
+  /** How opaque painted walls are, and how brightly they glow. */
+  readonly lightWalls: number;
+  readonly lightWallGlow: number;
 
   // --- drawing (the Draw tool; the field itself arrives in Step 9) ---
   /** Airbrush gaussian sigma, in aspect-corrected canvas uv. */
@@ -452,18 +485,37 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   bloomThreshold: 0.2,
   bloomIntensity: 0.1,
   bloomRadius: 1.0,
-  lightLamps: 0,
-  lightGlow: 0.4,
-  lightHueDrag: 1.0,
-  lightCrossfire: 0.35,
+  lightSignal: 0,
+  lightSignal2: 3,
+  lightSensitivity: 1.0,
+  lightSensitivity2: 0,
+  lightOffset: 0,
+  lightDrift: 0,
+  lightRatio: 0.16,
+  lightSoftness: 0.1,
+  lightUnlitGlow: 0,
+  lightStrength: 1.0,
+  lightAir: 0.35,
   lightHaze: 0.3,
   lightShadows: 0.5,
-  lightAir: 0.35,
+  lightAfterglow: 0.6,
+  lightQuality: 0,
+  lightHueDrag: 1.0,
+  lightHueShift: 0,
+  lightSaturation: 1.0,
   lightTint: 0,
   lightTintHue: 0.08,
   lightTintSaturation: 0.8,
+  lightCrossfire: 0.35,
+  lightKinship: 1.0,
+  lightThreadContrast: 0.7,
+  lightLampBrightness: 1.0,
+  lightBodyBrightness: 1.0,
+  lightBodyColor: 0.5,
+  lightSize: 1.0,
   lightMoonlight: 0.5,
-  lightQuality: 0,
+  lightWalls: 1.0,
+  lightWallGlow: 0,
   drawSize: 0.01,
   drawPower: 2.5,
   // Out/Diverge -- index 0 in BRUSH_MODES. THE DEFAULT IN EVERY TOOL, and the
@@ -532,18 +584,37 @@ export const PREFERENCE_KINDS = {
   bloomThreshold: 'float',
   bloomIntensity: 'float',
   bloomRadius: 'float',
-  lightLamps: 'int',
-  lightGlow: 'float',
-  lightHueDrag: 'float',
-  lightCrossfire: 'float',
+  lightSignal: 'int',
+  lightSignal2: 'int',
+  lightSensitivity: 'float',
+  lightSensitivity2: 'float',
+  lightOffset: 'float',
+  lightDrift: 'float',
+  lightRatio: 'float',
+  lightSoftness: 'float',
+  lightUnlitGlow: 'float',
+  lightStrength: 'float',
+  lightAir: 'float',
   lightHaze: 'float',
   lightShadows: 'float',
-  lightAir: 'float',
+  lightAfterglow: 'float',
+  lightQuality: 'int',
+  lightHueDrag: 'float',
+  lightHueShift: 'float',
+  lightSaturation: 'float',
   lightTint: 'float',
   lightTintHue: 'float',
   lightTintSaturation: 'float',
+  lightCrossfire: 'float',
+  lightKinship: 'float',
+  lightThreadContrast: 'float',
+  lightLampBrightness: 'float',
+  lightBodyBrightness: 'float',
+  lightBodyColor: 'float',
+  lightSize: 'float',
   lightMoonlight: 'float',
-  lightQuality: 'int',
+  lightWalls: 'float',
+  lightWallGlow: 'float',
   drawSize: 'float',
   drawPower: 'float',
   // An INDEX into `BRUSH_MODES`, so 'int' -- the same reasoning as `mobileMode`
@@ -600,6 +671,23 @@ export function coerce(key: PreferenceKey, value: unknown): number | boolean | n
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return kind === 'int' ? Math.trunc(value) : value;
+}
+
+/**
+ * Light settings as first stored, under the names they have now. Glow was the
+ * root of the lit fraction, and Lamps had the first two of today's signals, the
+ * second of which was all or nothing.
+ */
+export function upgradeLight(
+  stored: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const { lightGlow, lightLamps, ...rest } = stored;
+  return {
+    ...(typeof lightGlow === 'number' ? { lightRatio: lightGlow * lightGlow } : {}),
+    ...(lightLamps === undefined ? {} : { lightSignal: lightLamps }),
+    ...(lightLamps === 1 ? { lightSoftness: 0 } : {}),
+    ...rest,
+  };
 }
 
 /** Where preferences live. Namespaced so it cannot collide on a shared origin. */
@@ -669,7 +757,7 @@ export function loadPreferences(
     return DEFAULT_PREFERENCES;
   }
 
-  const parsed: Record<string, unknown> = data as Record<string, unknown>;
+  const parsed = upgradeLight(data as Record<string, unknown>);
   const result: Record<string, unknown> = { ...DEFAULT_PREFERENCES };
   const rejected: string[] = [];
   for (const [key, value] of Object.entries(parsed)) {

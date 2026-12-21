@@ -185,7 +185,7 @@ export const MENU_HELP: Readonly<Record<string, string>> = {
     'themselves. Hue indicates trail direction: Yellow-Green is up, Red is ' +
     'right, Purple is down, and Cyan is left',
   'Toggle Light View':
-    'Light the world with its own particles: the excited ones become lamps, and ' +
+    'Light the world with its own particles: some become lamps, and ' +
     'the rest catch their light and cast shadows. Adjust it under Light in the ' +
     'preferences',
   'Reset View': 'Return the camera to the default location/zoom',

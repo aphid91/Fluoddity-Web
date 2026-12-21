@@ -17,6 +17,7 @@ import {
   type Preferences,
   browserStorage,
   coerce,
+  upgradeLight,
 } from '../prefs/preferences.ts';
 
 export type LightField = Extract<PreferenceKey, `light${string}`>;
@@ -47,8 +48,10 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
   // Every third cohort a gold lamp and nothing coloured but by Hue Drag; what
   // stands in front of the light is a black silhouette with violet insides.
   builtIn('Amber', {
-    lightLamps: 1,
-    lightGlow: 0.577,
+    lightSignal: 1,
+    lightRatio: 0.333,
+    // Hard edges: with a third lit, the next cohort in line is just outside.
+    lightSoftness: 0,
     lightHueDrag: 0.9,
     lightCrossfire: 0,
     lightHaze: 0,
@@ -58,6 +61,33 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
     lightTintHue: 0.09,
     lightTintSaturation: 0.6,
     lightMoonlight: 0,
+  }),
+  // Whoever is in the dark lights up, and so is no longer in the dark.
+  builtIn('Fireflies', {
+    lightSignal: 9,
+    lightSensitivity: -1,
+    lightRatio: 0.12,
+    lightSoftness: 0.6,
+    lightStrength: 1.6,
+    lightHaze: 1.2,
+    lightAfterglow: 0.85,
+    lightHueDrag: 0.5,
+    lightTint: 0.85,
+    lightTintHue: 0.17,
+    lightTintSaturation: 0.75,
+    lightCrossfire: 0,
+    lightMoonlight: 0.2,
+  }),
+  // Two signals at once: rings and spokes make a spiral, and Drift turns it.
+  builtIn('Kaleidoscope', {
+    lightSignal: 10,
+    lightSensitivity: 2,
+    lightSignal2: 11,
+    lightSensitivity2: 3,
+    lightRatio: 0.3,
+    lightDrift: 0.15,
+    lightSoftness: 0.4,
+    lightCrossfire: 0.8,
   }),
 ];
 
@@ -107,8 +137,9 @@ export function loadLightPresets(
     const clean = cleanName(name);
     if (!isUsableName(clean) || presets.some((p) => sameName(p.name, clean))) continue;
     const known: Record<string, number> = { ...BUILT_IN_PRESETS[0]!.settings };
+    const stored = upgradeLight(settings as Record<string, unknown>);
     for (const field of LIGHT_FIELDS) {
-      const value = coerce(field, (settings as Record<string, unknown>)[field]);
+      const value = coerce(field, stored[field]);
       if (typeof value === 'number') known[field] = value;
     }
     presets.push({ name: clean, settings: known });

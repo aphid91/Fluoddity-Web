@@ -20,47 +20,107 @@ import type { LightGrid } from './lightMath.ts';
 
 /** What the user controls. Preferences, not part of a config. */
 export interface LightSettings {
-  /** An index into `DROPDOWN_MODES.lightLamps`: what decides who glows. */
-  readonly lamps: number;
-  /** 0..1: how many do. */
-  readonly glow: number;
-  /** Signed: how far the trail field turns the hue of light crossing it. */
-  readonly hueDrag: number;
-  /** 0..1: the threads where one lamp's light meets another's. */
-  readonly crossfire: number;
-  /** 0..1: how thick the air is, so how soon light fades and how much it shows. */
-  readonly haze: number;
-  /** 0..1: how much light each particle stops. */
-  readonly shadows: number;
-  /** 0..1: how brightly lit air shows. */
+  // --- who glows: see "WHO GLOWS" in lightCommon.wgsl ---
+  /** Indices into `DROPDOWN_MODES.lightSignal`. */
+  readonly signal: number;
+  readonly signal2: number;
+  /** Signed: how many bands each signal is cut into. */
+  readonly sensitivity: number;
+  readonly sensitivity2: number;
+  /** In bands. */
+  readonly offset: number;
+  /** Signed: bands per second that Offset moves by itself. */
+  readonly drift: number;
+  /** 0..1: the lit fraction of each band. */
+  readonly ratio: number;
+  /** 0..1: from bands with hard edges to ones that only swell and fade. */
+  readonly softness: number;
+  /** 0..1: how much the others glow all the same. */
+  readonly unlitGlow: number;
+
+  // --- the light ---
+  /** How strong it is, 1 being ordinary. */
+  readonly strength: number;
+  /** 0..1 and beyond: how brightly lit air shows. */
   readonly air: number;
-  /** 0..1: how far every particle's colour is pulled towards one. */
-  readonly tint: number;
-  /** 0..1, round the wheel: which one. */
-  readonly tintHue: number;
-  /** 0..1: how pure a colour it is. */
-  readonly tintSaturation: number;
-  /** 0..1: how visible a particle is with no light on it. */
-  readonly moonlight: number;
+  /** How thick the air is, so how soon light fades. */
+  readonly haze: number;
+  /** How much light each particle stops. */
+  readonly shadows: number;
+  /** 0..1: how much of the last frame's lamps and shadows linger. */
+  readonly afterglow: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
   readonly quality: number;
+
+  // --- colour ---
+  /** Signed: how far the trail field turns the hue of light crossing it. */
+  readonly hueDrag: number;
+  /** In turns of the wheel: emitted light against the lamp's own hue. */
+  readonly hueShift: number;
+  /** The same for saturation, 1 being the lamp's own. */
+  readonly saturation: number;
+  /** 0..1: how far every particle's colour is pulled towards one. */
+  readonly tint: number;
+  readonly tintHue: number;
+  readonly tintSaturation: number;
+
+  // --- crossfire: the threads where one lamp's light meets another's ---
+  readonly crossfire: number;
+  /** -1..1: from only opposite hues, through any, to only alike ones. */
+  readonly kinship: number;
+  /** The exponent on it: low lifts the faint threads, high keeps the bright. */
+  readonly threadContrast: number;
+
+  // --- surfaces ---
+  /** Brightness of a lamp itself, and of matter with light on it; 1 is ordinary. */
+  readonly lampBrightness: number;
+  readonly bodyBrightness: number;
+  /** 0..1: how much of its own colour matter keeps under coloured light. */
+  readonly bodyColor: number;
+  /** How large particles are drawn, 1 being as in Particles view. */
+  readonly size: number;
+  /** 0..1: how visible a particle is with no light on it. */
+  readonly moonlight: number;
+  /** 0..1: how opaque painted walls are. */
+  readonly walls: number;
+  /** How brightly they glow. */
+  readonly wallGlow: number;
 }
 
 /** The settings as the app stores them. */
 export function lightSettingsFrom(prefs: Preferences): LightSettings {
   return {
-    lamps: prefs.lightLamps,
-    glow: prefs.lightGlow,
-    hueDrag: prefs.lightHueDrag,
-    crossfire: prefs.lightCrossfire,
+    signal: prefs.lightSignal,
+    signal2: prefs.lightSignal2,
+    sensitivity: prefs.lightSensitivity,
+    sensitivity2: prefs.lightSensitivity2,
+    offset: prefs.lightOffset,
+    drift: prefs.lightDrift,
+    ratio: prefs.lightRatio,
+    softness: prefs.lightSoftness,
+    unlitGlow: prefs.lightUnlitGlow,
+    strength: prefs.lightStrength,
+    air: prefs.lightAir,
     haze: prefs.lightHaze,
     shadows: prefs.lightShadows,
-    air: prefs.lightAir,
+    afterglow: prefs.lightAfterglow,
+    quality: prefs.lightQuality,
+    hueDrag: prefs.lightHueDrag,
+    hueShift: prefs.lightHueShift,
+    saturation: prefs.lightSaturation,
     tint: prefs.lightTint,
     tintHue: prefs.lightTintHue,
     tintSaturation: prefs.lightTintSaturation,
+    crossfire: prefs.lightCrossfire,
+    kinship: prefs.lightKinship,
+    threadContrast: prefs.lightThreadContrast,
+    lampBrightness: prefs.lightLampBrightness,
+    bodyBrightness: prefs.lightBodyBrightness,
+    bodyColor: prefs.lightBodyColor,
+    size: prefs.lightSize,
     moonlight: prefs.lightMoonlight,
-    quality: prefs.lightQuality,
+    walls: prefs.lightWalls,
+    wallGlow: prefs.lightWallGlow,
   };
 }
 
@@ -72,18 +132,22 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 752 bytes.
+ * `LightUniforms` -- 816 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
- *   grid       : vec4i      offset 32   width, height, entity count, color mode
- *   medium     : vec4f      offset 48   haze, shadow, glowing fraction, cohort
- *   look       : vec4f      offset 64   hue turn per pixel (xy), crossfire, sprite size
- *   style      : vec4f      offset 80   tint, its hue, who glows, air
- *   shade      : vec4f      offset 96   the tint's saturation, moonlight
- *   swatches   : vec4f[40]  offset 112
+ *   grid       : vec4i      offset 32
+ *   medium     : vec4f      offset 48
+ *   look       : vec4f      offset 64
+ *   signals    : vec4f      offset 80
+ *   bands      : vec4f      offset 96
+ *   light      : vec4f      offset 112
+ *   matter     : vec4f      offset 128
+ *   tint       : vec4f      offset 144
+ *   finish     : vec4f      offset 160
+ *   swatches   : vec4f[40]  offset 176
  */
-export const LIGHT_UNIFORM_SIZE = 112 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = 176 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -100,9 +164,24 @@ export function hazeDensity(haze: number): number {
  */
 const FULL_SHADOW = 0.3;
 
-/** The fraction of particles that glow. Squared: the first few matter most. */
-export function glowingFraction(glow: number): number {
-  return glow * glow;
+/** Extinction of a solid wall, per world unit: even a thin stroke is opaque. */
+const FULL_WALL = 300;
+
+/**
+ * What one particle adds to the picture at ordinary brightness: a lamp in its
+ * own colour, matter catching light, and at full Moonlight, matter that is not.
+ */
+const LAMP_ALPHA = 0.06;
+const MATTER_ALPHA = 0.1;
+const MOON_ALPHA = 0.01;
+
+/**
+ * `KINSHIP`: how much a thread's two lights being of one hue counts, at a full
+ * Color Match. With particles' saturation, opposite hues then make no thread.
+ */
+const FULL_KINSHIP = 1.5;
+export function kinship(settings: LightSettings): number {
+  return FULL_KINSHIP * settings.kinship;
 }
 
 /**
@@ -112,6 +191,9 @@ export function glowingFraction(glow: number): number {
  */
 const FULL_HUE_DRAG = 25;
 
+/** How much of each frame's light goes into the slow average: about a second's. */
+const MEMORY = 0.03;
+
 export interface LightUniformInputs {
   readonly view: CameraView;
   readonly grid: LightGrid;
@@ -120,6 +202,10 @@ export interface LightUniformInputs {
   readonly highlightedCohort: number;
   readonly swatches: readonly SwatchAppearance[];
   readonly settings: LightSettings;
+  /** How far Drift has carried the bands by now, on top of Offset. */
+  readonly drifted: number;
+  /** Whether time is passing: see `LightFrame.running`. */
+  readonly running: boolean;
 }
 
 export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
@@ -134,7 +220,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     [
       hazeDensity(settings.haze),
       FULL_SHADOW * settings.shadows,
-      glowingFraction(settings.glow),
+      // Cubed: glass is far thinner than stone.
+      FULL_WALL * settings.walls ** 3,
       inputs.highlightedCohort,
     ],
     12,
@@ -146,12 +233,30 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
       (drag * 2 * halfWidth) / grid.width,
       (drag * 2 * halfHeight) / grid.height,
       settings.crossfire,
-      SPRITE_SIZE,
+      SPRITE_SIZE * settings.size,
     ],
     16,
   );
-  f32.set([settings.tint, settings.tintHue, settings.lamps, settings.air], 20);
-  f32.set([settings.tintSaturation, settings.moonlight, 0, 0], 24);
-  writeSwatches(f32, 28, inputs.swatches);
+  f32.set([settings.signal, settings.sensitivity, settings.signal2, settings.sensitivity2], 20);
+  // The whole bands dropped, so that a drift left running for hours keeps its
+  // precision.
+  const offset = (settings.offset + inputs.drifted) % 1;
+  f32.set([offset, settings.ratio, settings.softness, settings.unlitGlow], 24);
+  f32.set(
+    [settings.strength, settings.air, 2 * Math.PI * settings.hueShift, settings.saturation],
+    28,
+  );
+  f32.set(
+    [
+      LAMP_ALPHA * settings.lampBrightness,
+      MATTER_ALPHA * settings.bodyBrightness,
+      settings.bodyColor,
+      MOON_ALPHA * settings.moonlight,
+    ],
+    32,
+  );
+  f32.set([settings.tint, settings.tintHue, settings.tintSaturation, settings.wallGlow], 36);
+  f32.set([1 - settings.afterglow, settings.threadContrast, inputs.running ? MEMORY : 0, 0], 40);
+  writeSwatches(f32, 44, inputs.swatches);
   return buffer;
 }

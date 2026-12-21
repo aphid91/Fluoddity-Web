@@ -47,6 +47,10 @@ struct Params {
 }
 struct Frame {
     world : vec4i,   // x: 1 when the world wraps   yzw: reserved
+    // x: how strongly a thread prefers two lights of the same hue, or if negative
+    // of opposite ones. With particles' saturation 1.5 takes the other kind to
+    // about zero.   yzw: reserved
+    cross : vec4f,
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
@@ -355,10 +359,7 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
 // gather: what the one-pixel rays through a pixel bring it
 // ---------------------------------------------------------------------------
 
-// How strongly a thread prefers two lights of the same hue. With particles'
-// saturation this takes opposite hues to about zero.
-const KINSHIP : f32 = 1.5;
-fn thread(p: Pairs) -> vec3f { return vec3f(max(0.0, p.a + KINSHIP * p.k.x), p.r + p.l); }
+fn thread(p: Pairs) -> vec3f { return vec3f(max(0.0, p.a + frame.cross.x * p.k.x), p.r + p.l); }
 
 @compute @workgroup_size(256)
 fn gather(@builtin(global_invocation_id) gid: vec3u) {

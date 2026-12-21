@@ -1,8 +1,9 @@
 // Particles -> the grid the light solver reads, and the solver's result ->
 // textures the view samples.
 //
+//   survey   histograms of the signals that decide who glows
+//   measure  those histograms -> ranks, and an average trail
 //   splat    every particle adds its shadow, and its glow if it has one
-//   measure  how strong a brain signal it takes to glow, and an average trail
 //   resolve  sums -> (source colour, extinction), and the trail field -> turning
 //   finish   the solved light -> two filterable textures
 //
@@ -21,12 +22,18 @@
 @group(0) @binding(4) var<storage, read_write> scene : array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> turning : array<vec2f>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
-@group(0) @binding(7) var canvas_sampler : sampler;
+@group(0) @binding(7) var light_sampler : sampler;
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
 @group(0) @binding(9) var light_out : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(10) var threads_out : texture_storage_2d<rgba16float, write>;
 // The painted field: walls in rg, trails in ba.
 @group(0) @binding(11) var field_texture : texture_2d<f32>;
+// What `finish` wrote last frame, for the signals that are about surroundings.
+@group(0) @binding(12) var light_texture : texture_2d<f32>;
+@group(0) @binding(13) var threads_texture : texture_2d<f32>;
+@group(0) @binding(14) var<storage, read_write> ranks : array<f32, RANK_WORDS>;
+// Per pixel, how bright it has been lately.
+@group(0) @binding(15) var<storage, read_write> memory : array<f32>;
 
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
 // before it wraps.
@@ -34,8 +41,8 @@ const DEPOSIT_SCALE : f32 = 1024.0;
 // A deposit counts particles this wide, so that bigger ones weigh more and an
 // ordinary one weighs about 1.
 const ORDINARY_WIDTH : f32 = 1.0 / 256.0;
-// About how many particles the histogram needs. The rest skip its atomics.
-const SAMPLED : i32 = 65536;
+// How many particles are surveyed, at most. In step with lightView.ts.
+const SURVEYED : u32 = 65536u;
 // The average trail is taken over at most 128 x 128 pixels, for the same reason,
 // which with the clamp keeps its sum in u32.
 const TRAIL_SAMPLES : i32 = 128;
@@ -44,10 +51,26 @@ const TRAIL_MAX : f32 = 0.1;
 // Trails fainter than this on average are a world that is mostly empty, and
 // scaling them up to ordinary strength would only be amplifying noise.
 const TRAIL_FLOOR : f32 = 0.0003;
-// Extinction of a solid wall, per world unit: a thin stroke is opaque.
-const WALL_DENSITY : f32 = 300.0;
 // frameAssembly.wgsl's, so that a wall blocks light where it looks solid.
 const FIELD_OVERLAY_GAIN : f32 = 40.0;
+
+@compute @workgroup_size(256)
+fn survey(@builtin(global_invocation_id) gid: vec3u) {
+    let count = u32(u.grid.z);
+    if (gid.x >= min(count, SURVEYED)) { return; }
+    // One particle at random out of each stride. Every n-th would do if cohorts
+    // were not dealt out by index too.
+    let stride = max(1u, count / SURVEYED);
+    let index = gid.x * stride + ((gid.x * 2654435769u) >> 8u) % stride;
+    let e = entities[index];
+    if (e_is_dead(e)) { return; }
+    for (var k = 0; k < 2; k++) {
+        let signal = signal_of(k);
+        if (!is_ranked(signal)) { continue; }
+        let bin = min(i32(raw_signal(signal, e, index) * f32(SIGNAL_BINS)), SIGNAL_BINS - 1);
+        atomicAdd(&stats[k * SIGNAL_BINS + max(bin, 0)], 1u);
+    }
+}
 
 @compute @workgroup_size(256)
 fn splat(@builtin(global_invocation_id) gid: vec3u) {
@@ -55,20 +78,15 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
     let e = entities[gid.x];
     if (e_is_dead(e)) { return; }
 
-    if (i32(gid.x) % max(1, u.grid.z / SAMPLED) == 0) {
-        let bin = i32(excitement(e) / SIGNAL_OCTAVES * f32(SIGNAL_BINS));
-        atomicAdd(&stats[min(bin, SIGNAL_BINS - 1)], 1u);
-    }
-
     let size = vec2f(u.grid.xy);
     let at = world_to_uv(e_pos(e), u.canvas_res.xy) * size - 0.5;
     let corner = floor(at);
     let f = at - corner;
 
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
-    let glow = particle_glow(e, bitcast<f32>(atomicLoad(&stats[STAT_THRESHOLD])));
+    let glow = particle_glow(e, gid.x);
     let bulk = DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH;
-    let color = glow * rgb_to_yc(particle_color(e, u.grid.w, entry, u.medium.w));
+    let color = glow * emitted(particle_color(e, u.grid.w, entry, u.medium.w));
 
     // Spread over the four pixels around it, so a particle drifting across the
     // grid slides rather than hops.
@@ -90,40 +108,37 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
 
 @compute @workgroup_size(1)
 fn measure() {
-    var counts : array<f32, SIGNAL_BINS>;
-    var total = 0.0;
-    for (var i = 0; i < SIGNAL_BINS; i++) {
-        counts[i] = f32(atomicExchange(&stats[i], 0u));
-        total += counts[i];
-    }
-    if (total == 0.0) { return; }
-
-    // Down from the most excited until enough particles are above.
-    var wanted = u.medium.z * total;
-    var edge = 0.0;
-    for (var i = SIGNAL_BINS - 1; i >= 0; i--) {
-        if (counts[i] >= wanted) {
-            edge = f32(i + 1) - wanted / max(counts[i], 1.0);
-            break;
-        }
-        wanted -= counts[i];
-    }
-    let now = edge / f32(SIGNAL_BINS) * SIGNAL_OCTAVES;
-
-    let trails = f32(atomicExchange(&stats[STAT_TRAIL_SUM], 0u)) / TRAIL_SCALE
-        / f32(max(1u, atomicExchange(&stats[STAT_TRAIL_COUNT], 0u)));
-
     // Followed slowly, as an eye adjusts: a population that grows excited all at
-    // once flares before the threshold catches up with it.
-    let settled = atomicExchange(&stats[STAT_SETTLED], 1u) != 0u;
-    let ease = select(1.0, 0.04, settled);
-    ease_stat(STAT_THRESHOLD, now, ease);
-    ease_stat(STAT_TRAIL_MEAN, trails, ease);
-}
+    // once flares before its ranks catch up with it. But a signal newly chosen
+    // has no past to be eased from.
+    let surveyed = 1u + u32(signal_of(0)) + 64u * u32(signal_of(1));
+    let before = atomicExchange(&stats[STAT_SURVEYED], surveyed);
+    for (var k = 0; k < 2; k++) {
+        // Nor is Light Received, which lags already (see `memory`): two delays in
+        // one loop, and the whole population pulses together.
+        let ease = select(1.0, 0.04, before == surveyed && signal_of(k) != SIGNAL_LIGHT);
+        var counts : array<f32, SIGNAL_BINS>;
+        var total = 0.0;
+        for (var i = 0; i < SIGNAL_BINS; i++) {
+            counts[i] = f32(atomicExchange(&stats[k * SIGNAL_BINS + i], 0u));
+            total += counts[i];
+        }
+        if (total == 0.0) { continue; }
+        var below = 0.0;
+        let table = k * (SIGNAL_BINS + 1);
+        for (var i = 0; i <= SIGNAL_BINS; i++) {
+            ranks[table + i] = mix(ranks[table + i], below / total, ease);
+            if (i < SIGNAL_BINS) { below += counts[i]; }
+        }
+    }
 
-fn ease_stat(index: i32, now: f32, ease: f32) {
-    let before = bitcast<f32>(atomicLoad(&stats[index]));
-    atomicStore(&stats[index], bitcast<u32>(mix(before, now, ease)));
+    let sum = f32(atomicExchange(&stats[STAT_TRAIL_SUM], 0u)) / TRAIL_SCALE;
+    let count = atomicExchange(&stats[STAT_TRAIL_COUNT], 0u);
+    if (count == 0u) { return; }
+    let mean = bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN]));
+    // Exactly zero is a buffer nobody has written yet.
+    let eased = mix(mean, sum / f32(count), select(0.04, 1.0, mean == 0.0));
+    atomicStore(&stats[STAT_TRAIL_MEAN], bitcast<u32>(eased));
 }
 
 @compute @workgroup_size(8, 8)
@@ -141,19 +156,25 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let pixel = 2.0 * world_half_extent_from_res(u.canvas_res.xy) / vec2f(u.grid.xy);
     let shadow = u.medium.y * ORDINARY_WIDTH / (pixel.x * pixel.y);
     let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
-    let wall = 1.0 - exp(-FIELD_OVERLAY_GAIN
-        * length(textureSampleLevel(field_texture, canvas_sampler, uv, 0.0).rg));
+    let push = textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg;
+    let solid = 1.0 - exp(-FIELD_OVERLAY_GAIN * length(push));
     // Squared: the faint skirt of a stroke should not fog the air beside it.
-    let now = vec4f(sum.xyz * shadow,
-                    u.medium.x + sum.w * shadow + WALL_DENSITY * wall * wall);
+    let wall = u.medium.z * solid * solid;
+    var now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow + wall);
+    if (u.tint.w > 0.0 && wall > 0.0) {
+        // A glowing wall is coloured by which way it pushes.
+        let own = hsv2rgb(vec3f(atan2(push.y, push.x) / (2.0 * PI), SIGNAL_SATURATION, 1.0));
+        now += vec4f(u.tint.w * wall * emitted(mix(own, tint_color(), u.tint.x)), 0.0);
+    }
 
-    // Eased over a couple of frames. Signals are noisy and a particle near the
-    // threshold blinks, which one sprite hides and the air it lights does not.
+    // Eased, by default over a couple of frames: signals are noisy, and a particle
+    // on the edge of a band blinks, which one sprite hides and the air it lights
+    // does not. Eased over many, it is Afterglow.
     let before = vec4f(scene[i].xyz * scene[i].w, scene[i].w);
-    let eased = mix(before, now, 0.4);
+    let eased = mix(before, now, u.finish.x);
     scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
 
-    let flow = textureSampleLevel(canvas_texture, canvas_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
+    let flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
     let every = max(vec2i(1), u.grid.xy / TRAIL_SAMPLES);
     if (all(vec2i(gid.xy) % every == vec2i(0))) {
         atomicAdd(&stats[STAT_TRAIL_SUM], u32(min(length(flow), TRAIL_MAX) * TRAIL_SCALE));
@@ -168,14 +189,22 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 @compute @workgroup_size(8, 8)
 fn finish(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
-    let i = 2 * (i32(gid.y) * u.grid.x + i32(gid.x));
+    let i = i32(gid.y) * u.grid.x + i32(gid.x);
     // Fluence runs to 2 pi times the source; stored so that 1 is "surrounded".
-    let light = max(yc_to_rgb(result[i].xyz) / (2.0 * PI), vec3f(0.0));
+    let light = result[2 * i].xyz / (2.0 * PI);
     // Crossfire is one light TIMES another. Its root would be on light's own
     // scale, but also lifts the faintest threads into a wash that covers
-    // everything; this lies between the two.
-    let t = result[i + 1].xyz;
-    let threads = 1.6 * max(yc_to_rgb(t), vec3f(0.0)) * pow(max(t.x, 1e-9), -0.3);
-    textureStore(light_out, vec2i(gid.xy), vec4f(light, 1.0));
-    textureStore(threads_out, vec2i(gid.xy), vec4f(threads, 1.0));
+    // everything; the default exponent of 0.7 lies between the two.
+    let t = result[2 * i + 1].xyz * u.light.x * u.light.x;
+    let threads = 1.6 * max(yc_to_rgb(t), vec3f(0.0)) * pow(max(t.x, 1e-9), u.finish.y - 1.0);
+
+    // How bright it has been here lately, for particles that glow by the light
+    // they are in. Over a second or so, because that is a loop: with no delay in
+    // it, everyone would answer everyone else's light by strobing. Not at all
+    // while paused, or the loop would go on without the simulation.
+    memory[i] = mix(memory[i], max(light.x, 0.0), u.finish.z);
+
+    let shown = u.light.x * max(yc_to_rgb(light), vec3f(0.0));
+    textureStore(light_out, vec2i(gid.xy), vec4f(shown, memory[i]));
+    textureStore(threads_out, vec2i(gid.xy), vec4f(min(threads, vec3f(60000.0)), scene[i].w));
 }

@@ -1553,17 +1553,27 @@ nothing about the light, and the sprites are sharp however coarse it is.
 
 ### What becomes what
 
-- **Lamps: the brain decides.** `|col_params.x|`, ranked against the population.
-  Glow is the *fraction* that lights up, found from a histogram on the GPU, so it
-  means the same for every rule. Comparing with the average was tried first: one
-  loud cohort raised it until nobody else could glow. The threshold follows
-  slowly, so a population that grows excited all at once flares. **Lamps** can
-  instead be set to whole cohorts, evenly spread, and Glow is then the fraction of
-  cohorts.
-- **Walls** painted in the strafe field are opaque, as solid as the overlay shows
-  them and whatever Shadows says. They are the field's `rg`, sampled on the grid,
-  so a stroke thinner than a grid pixel lets some light by. The webcam's walls do
-  not count.
+- **Lamps are chosen by a signal cut into bands.** A signal is any number a
+  particle has (its brain's output, cohort, speed, heading, place, what surrounds
+  it ...) brought to 0..1, and a particle is lit when
+  `fract(sensitivity * signal + offset) > 1 - glow`. One band lights the highest,
+  minus one the lowest. A second signal can be added to the first, and Drift moves
+  Offset with time. The full list is `SIGNAL_*` in `lightCommon.wgsl`.
+- **Most signals are ranks**, not values: raw scales are arbitrary and differ from
+  rule to rule. `survey` samples the population into a histogram, `measure` turns
+  that into a table of ranks, and every band then holds the same share of
+  particles, so Glow is the lit fraction whatever the signal. Comparing with the
+  average was tried first: one loud cohort raised it until nobody else could glow.
+  The table follows slowly, so a population that grows excited all at once flares.
+- **Light Received is a loop**: lamps change the light that chooses the lamps. Two
+  things keep it from strobing. It reads a slow average (`memory`), and that is the
+  ONLY delay: with ranks also following slowly the whole population pulsed. And
+  ties at zero are ranked by lot, or a dark world could never light itself.
+- **Walls** painted in the strafe field are, at full Wall Opacity, as solid as the
+  overlay shows them and whatever Shadows says. They are the field's `rg`, sampled
+  on the grid, so a stroke thinner than a grid pixel lets some light by. The
+  webcam's walls do not count. With Wall Glow they give off light too, coloured by
+  which way they push.
 - **Tint** pulls every particle to one colour. At full, whatever other colour
   there is came from Hue Drag.
 - **Shadows** are particle density times size. **Haze** is a uniform density, and
@@ -1572,6 +1582,9 @@ nothing about the light, and the sprites are sharp however coarse it is.
   integral of the field along the ray. Light going the other way turns the other
   way. Trail strength varies tenfold between presets, so it is divided by its own
   measured average.
+- **Afterglow** is how slowly the grid's scene follows the particles. Lamps and
+  shadows are eased together, over a couple of frames by default, which also hides
+  the blinking of particles on the edge of a band.
 - **Crossfire** draws the light that passes *through* each point on its way
   between two lamps, favouring lamps of similar hue.
 

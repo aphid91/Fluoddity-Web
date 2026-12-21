@@ -234,8 +234,25 @@ export const DROPDOWN_MODES = {
   // imports, so the dependency runs one way (mobile -> registry) and a UI module
   // can never end up upstream of the registry.
   mobileMode: ['Auto', 'Always Touch', 'Always Desktop'],
-  // `LAMPS_*` in light/shaders/lightCommon.wgsl.
-  lightLamps: ['Brain Signal', 'Cohorts'],
+  // `SIGNAL_*` in light/shaders/lightCommon.wgsl. Stored by index, so add to the end.
+  lightSignal: [
+    'Brain Strength',
+    'Cohort, Scattered',
+    'Brain Signal',
+    'Cohort, In Order',
+    'Speed',
+    'Heading',
+    'With the Flow',
+    'Trail Strength',
+    'Crowding',
+    'Light Received',
+    'Distance from Center',
+    'Angle around Center',
+    'Across',
+    'Up',
+    'Config',
+    'Random',
+  ],
   // Resolutions of the light grid. `LIGHT_RESOLUTIONS` in light/lightMath.ts has
   // the numbers, in this order.
   lightQuality: ['Auto', 'Very Low (128)', 'Low (256)', 'Medium (512)', 'High (1024)'],
@@ -907,103 +924,26 @@ export const SETTINGS: readonly Setting[] = [
   // Light view only. Each help text says so because the group is on screen
   // whichever view is.
   setting({
-    field: 'lightLamps',
-    label: 'Lamps',
-    tier: BASIC,
-    source: PREFS,
-    kind: CHOICE,
-    lo: 0,
-    hi: 1,
-    help:
-      '(Light View) Which particles glow. Brain Signal: those with the strongest ' +
-      'signals, which changes from moment to moment. Cohorts: whole cohorts, ' +
-      'evenly spread, and the others stay dark.',
-    group: 'Light',
-    options: DROPDOWN_MODES.lightLamps,
-  }),
-  setting({
-    field: 'lightGlow',
-    label: 'Glow',
+    field: 'lightStrength',
+    label: 'Light Strength',
     tier: BASIC,
     source: PREFS,
     kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
     help:
-      '(Light View) How many particles, or cohorts, are lamps. At the top, all of ' +
-      'them are.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightHueDrag',
-    label: 'Hue Drag',
-    tier: BASIC,
-    source: PREFS,
-    kind: SLIDER,
-    lo: -2.0,
-    hi: 2.0,
-    help:
-      '(Light View) Light changes hue as it crosses the trails: one way travelling ' +
-      'with the flow, the other way against it. Zero leaves its color alone.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightCrossfire',
-    label: 'Crossfire',
-    tier: BASIC,
-    source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) Draws threads of light between lamps that can see each other, ' +
-      'strongest between lamps of similar color. Zero turns it off and is faster.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightTint',
-    label: 'Tint',
-    tier: BASIC,
-    source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) Pulls every particle towards a single color. At the top, any ' +
-      'other color you see is Hue Drag.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightTintHue',
-    label: 'Tint Hue',
-    tier: BASIC,
-    source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) The color Tint pulls towards: 0 is red, a third is green, two ' +
-      'thirds is blue.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightTintSaturation',
-    label: 'Tint Saturation',
-    tier: ADVANCED,
-    source: PREFS,
-    kind: SLIDER,
-    help: '(Light View) How pure the Tint color is. At 0 it is white.',
-    group: 'Light',
-  }),
-  setting({
-    field: 'lightMoonlight',
-    label: 'Moonlight',
-    tier: ADVANCED,
-    source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) How visible particles are where no light reaches. At 0 they ' +
-      'are pure silhouettes.',
+      '(Light View) How strong the light is that lamps give off. The lamps ' +
+      'themselves look the same.',
     group: 'Light',
   }),
   setting({
     field: 'lightAir',
     label: 'Air Glow',
-    tier: ADVANCED,
+    tier: BASIC,
     source: PREFS,
     kind: SLIDER,
+    lo: 0.0,
+    hi: 2.0,
     help:
       '(Light View) How brightly the light shows in the air between particles. ' +
       'Unlike Haze, it does not change how far the light travels.',
@@ -1012,21 +952,39 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightHaze',
     label: 'Haze',
-    tier: ADVANCED,
+    tier: BASIC,
     source: PREFS,
     kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
     help:
       '(Light View) How thick the air is. The thicker it is, the less far light ' +
-      'travels.',
+      'travels: high up, each lamp keeps only a halo.',
     group: 'Light',
   }),
   setting({
     field: 'lightShadows',
     label: 'Shadows',
-    tier: ADVANCED,
+    tier: BASIC,
     source: PREFS,
     kind: SLIDER,
-    help: '(Light View) How much light each particle blocks.',
+    lo: 0.0,
+    hi: 3.0,
+    help:
+      '(Light View) How much light each particle blocks.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightAfterglow',
+    label: 'Afterglow',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 0.99,
+    help:
+      '(Light View) How much of the last moment’s lamps and shadows linger. Near ' +
+      'the top, moving lamps leave long trails of light.',
     group: 'Light',
   }),
   setting({
@@ -1043,6 +1001,311 @@ export const SETTINGS: readonly Setting[] = [
       'picks one your GPU can keep up with.',
     group: 'Light',
     options: DROPDOWN_MODES.lightQuality,
+  }),
+  setting({
+    field: 'lightSignal',
+    label: 'Signal',
+    tier: BASIC,
+    source: PREFS,
+    kind: CHOICE,
+    lo: 0,
+    hi: 15,
+    help:
+      '(Light View) What about a particle decides whether it glows. Most are ' +
+      'measured as a rank among all particles, so the bands always hold equal ' +
+      'shares. Light Received is a loop: lamps change the light that chooses the ' +
+      'lamps.',
+    group: 'Light Emitters',
+    options: DROPDOWN_MODES.lightSignal,
+  }),
+  setting({
+    field: 'lightRatio',
+    label: 'Glow',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) The lit part of each band, and so how many particles are ' +
+      'lamps. At the top, everything is lit.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightSensitivity',
+    label: 'Sensitivity',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -16.0,
+    hi: 16.0,
+    help:
+      '(Light View) How many bands of lit and unlit the signal is cut into. 1 ' +
+      'lights the highest, -1 the lowest, and more alternates between them. At 0 ' +
+      'the signal does nothing.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightOffset',
+    label: 'Offset',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Slides the lit bands along the signal. Once round brings them ' +
+      'back.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightDrift',
+    label: 'Drift',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -1.0,
+    hi: 1.0,
+    help:
+      '(Light View) Moves Offset by itself, in bands per second, so that the light ' +
+      'sweeps through the signal.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightSoftness',
+    label: 'Band Softness',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Whether a band ends sharply or fades out.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightSignal2',
+    label: 'Second Signal',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: CHOICE,
+    lo: 0,
+    hi: 15,
+    help:
+      '(Light View) Added to the first, each with its own sensitivity. Angle ' +
+      'around Center and Distance from Center together make spirals, for example.',
+    group: 'Light Emitters',
+    options: DROPDOWN_MODES.lightSignal,
+  }),
+  setting({
+    field: 'lightSensitivity2',
+    label: 'Second Sensitivity',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -16.0,
+    hi: 16.0,
+    help:
+      '(Light View) How many bands the second signal is cut into. At 0 it is not ' +
+      'used.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightUnlitGlow',
+    label: 'Unlit Glow',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How much the particles outside the bands glow all the same.',
+    group: 'Light Emitters',
+  }),
+  setting({
+    field: 'lightHueDrag',
+    label: 'Hue Drag',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -10.0,
+    hi: 10.0,
+    help:
+      '(Light View) Light changes hue as it crosses the trails: one way travelling ' +
+      'with the flow, the other way against it. Zero leaves its color alone, and ' +
+      'far from zero it breaks into rainbows.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightHueShift',
+    label: 'Light Hue Shift',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Turns the color of the light away from the color of the lamp ' +
+      'giving it off. Halfway is the opposite color.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightSaturation',
+    label: 'Light Saturation',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 1.5,
+    help:
+      '(Light View) How colorful the light is compared with the lamp giving it ' +
+      'off. At 0 it is white.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightTint',
+    label: 'Tint',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) Pulls every particle towards a single color. At the top, any ' +
+      'other color you see is Hue Drag.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightTintHue',
+    label: 'Tint Hue',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) The color Tint pulls towards: 0 is red, a third is green, two ' +
+      'thirds is blue.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightTintSaturation',
+    label: 'Tint Saturation',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How pure the Tint color is. At 0 it is white.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightCrossfire',
+    label: 'Crossfire',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 3.0,
+    help:
+      '(Light View) Draws threads of light between lamps that can see each other. ' +
+      'Zero turns it off and is faster.',
+    group: 'Light Crossfire',
+  }),
+  setting({
+    field: 'lightKinship',
+    label: 'Color Match',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -1.0,
+    hi: 1.0,
+    help:
+      '(Light View) Which lamps make threads: at 1 those of similar color, at 0 ' +
+      'any, at -1 those of opposite color.',
+    group: 'Light Crossfire',
+  }),
+  setting({
+    field: 'lightThreadContrast',
+    label: 'Thread Contrast',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.3,
+    hi: 1.5,
+    help:
+      '(Light View) Low brings out the faintest threads, high leaves only the ' +
+      'brightest.',
+    group: 'Light Crossfire',
+  }),
+  setting({
+    field: 'lightLampBrightness',
+    label: 'Lamp Brightness',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
+    help:
+      '(Light View) How bright the lamps look themselves. The light they give off ' +
+      'is Light Strength.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightBodyBrightness',
+    label: 'Lit Brightness',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
+    help:
+      '(Light View) How bright particles look with light falling on them.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightBodyColor',
+    label: 'Own Color',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How much of its own color a particle keeps under colored ' +
+      'light. At 0 it only shows the color of the light.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightSize',
+    label: 'Particle Size',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.25,
+    hi: 4.0,
+    help:
+      '(Light View) How large particles are drawn. Changes neither the light nor ' +
+      'the simulation.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightMoonlight',
+    label: 'Moonlight',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How visible particles are where no light reaches. At 0 they ' +
+      'are pure silhouettes.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightWalls',
+    label: 'Wall Opacity',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    help:
+      '(Light View) How much light painted walls block, from none, through smoked ' +
+      'glass, to all.',
+    group: 'Light Surfaces',
+  }),
+  setting({
+    field: 'lightWallGlow',
+    label: 'Wall Glow',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 2.0,
+    help:
+      '(Light View) Makes painted walls give off light, colored by the direction ' +
+      'they push in.',
+    group: 'Light Surfaces',
   }),
 
   // ================= PREFERENCES: Behavior =================
