@@ -365,7 +365,7 @@ export function buildRecordingSection(
   }
 
   // --- light per blur sample -----------------------------------------------
-  // Shown whatever the view, since the view can change after this is set.
+  // Shown only in Light view, like every other light control: see `refresh`.
   const lightProxy = { value: settings.lightPerSample };
   const lightBlade = folder.addBinding(lightProxy, 'value', { label: 'Light Every Sample' });
   (lightBlade.element as HTMLElement).dataset['setting'] = 'recording.lightPerSample';
@@ -539,6 +539,9 @@ export function buildRecordingSection(
       // The window is the dimension sliders' ceiling, so it is followed per
       // frame -- `syncWindow` early-returns unless it actually moved.
       syncWindow();
+
+      const lit = s.camMode === 'light';
+      if (lightBlade.hidden !== !lit) lightBlade.hidden = !lit;
 
       // The live physics frame. Per frame BY NECESSITY rather than by choice:
       // this is the one readout here whose left-hand number changes without any

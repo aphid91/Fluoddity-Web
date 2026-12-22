@@ -1645,6 +1645,13 @@ shared by the studio and Sand and untouched by restoring defaults. The built-in
 ones leave Light Quality alone, since it is about the machine. The dropdown works
 out its name from the settings, so nothing has to remember which preset is on.
 
+### Where the controls are
+
+In the studio they are on screen only in Light view, which the Enable Radiance
+Cascades checkbox in Display turns on, as `L` does. It shows the camera's mode and
+stores nothing. Making presets, and the finer sliders, need Advanced as well. Sand
+has neither checkbox and shows everything.
+
 ### Not there yet
 
 A glow painted per config or per material has no setting.

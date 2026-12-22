@@ -363,6 +363,12 @@ test('grouped preserves declaration order and omits empty groups', () => {
   }
 });
 
+test('every light setting is in a group the Radiance Cascades checkbox hides', () => {
+  for (const s of SETTINGS) {
+    assert.equal(s.group.startsWith('Light'), /^light[A-Z]/.test(s.field), s.field);
+  }
+});
+
 test('grouped filters by source', () => {
   const prefsOnly = grouped(true, [PREFS]);
   for (const [, settings] of prefsOnly) {

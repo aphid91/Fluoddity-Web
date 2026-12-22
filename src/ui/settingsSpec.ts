@@ -921,8 +921,8 @@ export const SETTINGS: readonly Setting[] = [
   }),
 
   // ================= PREFERENCES: Light =================
-  // Light view only. Each help text says so because the group is on screen
-  // whichever view is.
+  // Light view only. The studio hides every group named Light* in the other views
+  // (`preferencesSection.ts`); Sand does not, so each help text still says so.
   setting({
     field: 'lightStrength',
     label: 'Light Strength',
@@ -939,7 +939,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightAir',
     label: 'Air Glow',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     lo: 0.0,
@@ -1046,7 +1046,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightOffset',
     label: 'Offset',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     help:
@@ -1057,7 +1057,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightDrift',
     label: 'Drift',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     lo: -1.0,
@@ -1239,7 +1239,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightLampBrightness',
     label: 'Lamp Brightness',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     lo: 0.0,
@@ -1252,7 +1252,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightBodyBrightness',
     label: 'Lit Brightness',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     lo: 0.0,
@@ -1310,7 +1310,7 @@ export const SETTINGS: readonly Setting[] = [
   setting({
     field: 'lightWallGlow',
     label: 'Wall Glow',
-    tier: BASIC,
+    tier: ADVANCED,
     source: PREFS,
     kind: SLIDER,
     lo: 0.0,

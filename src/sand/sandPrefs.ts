@@ -532,6 +532,7 @@ ${body}`;
 
   private buildLightPresets(folder: FolderApi): void {
     this.lightPresets = addLightPresets(folder, {
+      editable: true,
       apply: (settings) => {
         const next: Preferences = { ...this.committed, ...settings };
         savePreferences(next);

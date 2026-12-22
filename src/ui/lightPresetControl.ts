@@ -22,6 +22,8 @@ import {
 import { spanRow } from './spanRow.ts';
 
 export interface LightPresetHost {
+  /** Whether to show the controls for making presets, and not only the dropdown. */
+  readonly editable: boolean;
   readonly apply: (settings: LightPresetSettings) => void;
   readonly help: (element: HTMLElement, title: string, body: string) => void;
 }
@@ -60,6 +62,8 @@ export function addLightPresets(folder: FolderApi, host: LightPresetHost): Light
   }) as TextBladeApi<string>;
   const saveButton = folder.addButton({ title: 'Save Preset' });
   const deleteButton = folder.addButton({ title: 'Delete Preset' });
+
+  for (const blade of [field, saveButton, deleteButton]) blade.hidden = !host.editable;
 
   list.element.dataset['setting'] = 'prefs.lightPreset';
   field.element.dataset['setting'] = 'prefs.lightPreset.name';
