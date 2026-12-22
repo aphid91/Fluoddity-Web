@@ -34,6 +34,7 @@
  *   BOOL       checkbox. Usually the head of a `revealsOn` group.
  *   SEED       a Randomize button with the current value shown beside it.
  *   CHOICE     dropdown over `options`.
+ *   COLOR      a colour picker. Stored as one number, 0xRRGGBB.
  *   GATED      a slider that shows a checkbox while it sits at `gateBase`.
  *              GATED_INT is the integer form. **Step 10 implements the gating**
  *              (`ui/gated_controls.py`); Step 7's thin UI renders these as
@@ -73,6 +74,7 @@ export const INT = 'int';
 export const BOOL = 'bool';
 export const SEED = 'seed';
 export const CHOICE = 'choice';
+export const COLOR = 'color';
 export const GATED = 'gated';
 export const GATED_INT = 'gated_int';
 export type Kind =
@@ -82,6 +84,7 @@ export type Kind =
   | typeof BOOL
   | typeof SEED
   | typeof CHOICE
+  | typeof COLOR
   | typeof GATED
   | typeof GATED_INT;
 
@@ -129,6 +132,11 @@ export interface Setting {
   readonly gateBase: number;
   /** GATED: half-width of the off zone, along the slider's TRAVEL. */
   readonly gateEpsilon: number;
+  /**
+   * GATED: what ticking the checkbox sets, for a control whose first step off base
+   * would show nothing. Null for that first step.
+   */
+  readonly gateOn: number | null;
   /** Fields this control's checkbox reveals, storing nothing itself. */
   readonly gates: readonly string[];
   /**
@@ -199,6 +207,7 @@ const SETTING_DEFAULTS = {
   inverted: false,
   gateBase: 0.0,
   gateEpsilon: 1e-4,
+  gateOn: null as number | null,
   gates: [] as readonly string[],
   panel: true,
   requires: null as Setting['requires'],
@@ -212,6 +221,83 @@ type SettingInit = Pick<Setting, 'field' | 'label' | 'tier' | 'source'> &
 
 function setting(init: SettingInit): Setting {
   return { ...SETTING_DEFAULTS, ...init };
+}
+
+/** The controls of one static light, whose fields are all `light${key}...`. */
+function staticLight(
+  key: 'Bar' | 'Sun',
+  about: {
+    readonly name: string;
+    readonly title: string;
+    readonly help: string;
+    readonly extent: string;
+    readonly extentLabel: string;
+    readonly extentHi: number;
+    readonly extentHelp: string;
+  },
+): Setting[] {
+  const shared = { source: PREFS, group: `Light ${key}`, revealsOn: `light${key}` } as const;
+  return [
+    setting({
+      ...shared,
+      field: `light${key}`,
+      label: about.name,
+      tier: BASIC,
+      kind: GATED,
+      hi: 4.0,
+      gateOn: 1.0,
+      revealsOn: '',
+      help: about.help,
+    }),
+    setting({
+      ...shared,
+      field: `light${key}Color`,
+      label: `${about.title} Color`,
+      tier: BASIC,
+      kind: COLOR,
+      hi: 0xffffff,
+      help: '(Light View) The color of this light.',
+    }),
+    setting({
+      ...shared,
+      field: `light${key}Distance`,
+      label: `${about.title} Distance`,
+      tier: BASIC,
+      hi: 6.0,
+      help:
+        '(Light View) How far this light is from the middle of the world. 1 is the ' +
+        'edge, and below that it is inside.',
+    }),
+    setting({
+      ...shared,
+      field: `light${key}Angle`,
+      label: `${about.title} Angle`,
+      tier: BASIC,
+      hi: 360.0,
+      help:
+        '(Light View) Which side this light is on, in degrees: 0 is the right, 90 ' +
+        'the top, 180 the left.',
+    }),
+    setting({
+      ...shared,
+      field: `light${key}${about.extent}`,
+      label: about.extentLabel,
+      tier: BASIC,
+      hi: about.extentHi,
+      help: `(Light View) ${about.extentHelp}`,
+    }),
+    setting({
+      ...shared,
+      field: `light${key}Orbit`,
+      label: `${about.title} Orbit`,
+      tier: ADVANCED,
+      lo: -10.0,
+      hi: 10.0,
+      help:
+        '(Light View) Carries this light around the world by itself, in turns per ' +
+        'minute, on top of its angle.',
+    }),
+  ];
 }
 
 /**
@@ -988,6 +1074,19 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light',
   }),
   setting({
+    field: 'lightBounce',
+    label: 'Bounce Light',
+    tier: BASIC,
+    source: PREFS,
+    kind: GATED,
+    gateOn: 0.6,
+    help:
+      '(Light View) Particles and walls give back some of the light that reaches ' +
+      'them, in their own color (see Own Color), which fills in shadows. Costs ' +
+      'nothing while off.',
+    group: 'Light',
+  }),
+  setting({
     field: 'lightQuality',
     label: 'Light Quality',
     tier: ADVANCED,
@@ -1177,64 +1276,49 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light Color',
   }),
   setting({
-    field: 'lightTintHue',
-    label: 'Tint Hue',
+    field: 'lightTintColor',
+    label: 'Tint Color',
     tier: BASIC,
     source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) The color Tint pulls towards: 0 is red, a third is green, two ' +
-      'thirds is blue.',
+    kind: COLOR,
+    hi: 0xffffff,
+    help: '(Light View) The color Tint pulls towards.',
     group: 'Light Color',
   }),
   setting({
-    field: 'lightTintSaturation',
-    label: 'Tint Saturation',
-    tier: ADVANCED,
-    source: PREFS,
-    kind: SLIDER,
-    help:
-      '(Light View) How pure the Tint color is. At 0 it is white.',
-    group: 'Light Color',
-  }),
-  setting({
-    field: 'lightCrossfire',
-    label: 'Crossfire',
+    field: 'lightStaticDrag',
+    label: 'Static Hue Drag',
     tier: BASIC,
     source: PREFS,
     kind: SLIDER,
-    lo: 0.0,
-    hi: 3.0,
+    lo: -10.0,
+    hi: 10.0,
     help:
-      '(Light View) Draws threads of light between lamps that can see each other. ' +
-      'Zero turns it off and is faster.',
-    group: 'Light Crossfire',
+      '(Light View) Hue Drag for the Bar Light and the Sun, which the other slider ' +
+      'leaves alone. At 0 they keep the color you picked.',
+    group: 'Light Color',
   }),
-  setting({
-    field: 'lightKinship',
-    label: 'Color Match',
-    tier: ADVANCED,
-    source: PREFS,
-    kind: SLIDER,
-    lo: -1.0,
-    hi: 1.0,
+  ...staticLight('Bar', {
+    name: 'Bar Light',
+    title: 'Bar',
     help:
-      '(Light View) Which lamps make threads: at 1 those of similar color, at 0 ' +
-      'any, at -1 those of opposite color.',
-    group: 'Light Crossfire',
+      '(Light View) A long light beside the world, facing its middle, with soft ' +
+      'shadows. Costs nothing while off.',
+    extent: 'Length',
+    extentLabel: 'Bar Length',
+    extentHi: 4.0,
+    extentHelp: 'How long the bar is. The longer, the softer its shadows.',
   }),
-  setting({
-    field: 'lightThreadContrast',
-    label: 'Thread Contrast',
-    tier: ADVANCED,
-    source: PREFS,
-    kind: SLIDER,
-    lo: 0.3,
-    hi: 1.5,
+  ...staticLight('Sun', {
+    name: 'Sun',
+    title: 'Sun',
     help:
-      '(Light View) Low brings out the faintest threads, high leaves only the ' +
-      'brightest.',
-    group: 'Light Crossfire',
+      '(Light View) A small light far away, with hard shadows. Light Quality makes ' +
+      'them sharper. Costs nothing while off.',
+    extent: 'Size',
+    extentLabel: 'Sun Size',
+    extentHi: 1.0,
+    extentHelp: 'How large the sun is. The larger, the softer its shadows.',
   }),
   setting({
     field: 'lightLampBrightness',

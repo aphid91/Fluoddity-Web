@@ -44,6 +44,7 @@ import {
   type Source,
   BOOL,
   CHOICE,
+  COLOR,
   CONFIG,
   GATED,
   GATED_INT,
@@ -703,6 +704,10 @@ export function paramsFor(setting: Setting): Record<string, unknown> {
           setting.options.map((label, index) => [label, index]),
         ),
       };
+
+    case COLOR:
+      // A number has to be called a colour, or it gets a number box.
+      return { view: 'color' };
 
     case INT:
     case GATED_INT:

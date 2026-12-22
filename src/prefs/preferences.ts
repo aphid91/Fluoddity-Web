@@ -38,6 +38,8 @@
  * the port validates at the boundary. See `coerce`.
  */
 
+import { colorOfHue } from '../light/lightColor.ts';
+
 /**
  * Editor preferences. Immutable; edits produce a new object via `withValue`,
  * which is the port of the Python's `dataclasses.replace` on a frozen class.
@@ -175,15 +177,28 @@ export interface Preferences {
   readonly lightSaturation: number;
   /** How far every particle's colour is pulled towards one, and which one. */
   readonly lightTint: number;
-  readonly lightTintHue: number;
-  readonly lightTintSaturation: number;
+  readonly lightTintColor: number;
+  /** How much of the light falling on matter it gives back. Zero is off, and free. */
+  readonly lightBounce: number;
+  /** Hue Drag for the two static lights. */
+  readonly lightStaticDrag: number;
   /**
-   * The threads where one lamp's light meets another's: how strong, how much
-   * alike in hue the two must be, and how much stronger bright ones are.
+   * The Bar and the Sun, lights that are not particles: brightness (zero is off,
+   * and free), colour as 0xRRGGBB, distance with 1 at the world's edge, angle in
+   * degrees anticlockwise from the right, extent, and turns a minute.
    */
-  readonly lightCrossfire: number;
-  readonly lightKinship: number;
-  readonly lightThreadContrast: number;
+  readonly lightBar: number;
+  readonly lightBarColor: number;
+  readonly lightBarDistance: number;
+  readonly lightBarAngle: number;
+  readonly lightBarLength: number;
+  readonly lightBarOrbit: number;
+  readonly lightSun: number;
+  readonly lightSunColor: number;
+  readonly lightSunDistance: number;
+  readonly lightSunAngle: number;
+  readonly lightSunSize: number;
+  readonly lightSunOrbit: number;
   /** How bright a lamp is itself, and matter with light on it. */
   readonly lightLampBrightness: number;
   readonly lightBodyBrightness: number;
@@ -507,11 +522,21 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightHueShift: 0,
   lightSaturation: 1.0,
   lightTint: 0,
-  lightTintHue: 0.08,
-  lightTintSaturation: 0.8,
-  lightCrossfire: 0.35,
-  lightKinship: 1.0,
-  lightThreadContrast: 0.7,
+  lightTintColor: colorOfHue(0.08, 0.8),
+  lightBounce: 0,
+  lightStaticDrag: 0,
+  lightBar: 0,
+  lightBarColor: 0xa8c8ff,
+  lightBarDistance: 1.1,
+  lightBarAngle: 90,
+  lightBarLength: 2,
+  lightBarOrbit: 0,
+  lightSun: 0,
+  lightSunColor: 0xffd9a0,
+  lightSunDistance: 4,
+  lightSunAngle: 145,
+  lightSunSize: 0.1,
+  lightSunOrbit: 0,
   lightLampBrightness: 1.0,
   lightBodyBrightness: 1.0,
   lightBodyColor: 0.5,
@@ -607,11 +632,21 @@ export const PREFERENCE_KINDS = {
   lightHueShift: 'float',
   lightSaturation: 'float',
   lightTint: 'float',
-  lightTintHue: 'float',
-  lightTintSaturation: 'float',
-  lightCrossfire: 'float',
-  lightKinship: 'float',
-  lightThreadContrast: 'float',
+  lightTintColor: 'int',
+  lightBounce: 'float',
+  lightStaticDrag: 'float',
+  lightBar: 'float',
+  lightBarColor: 'int',
+  lightBarDistance: 'float',
+  lightBarAngle: 'float',
+  lightBarLength: 'float',
+  lightBarOrbit: 'float',
+  lightSun: 'float',
+  lightSunColor: 'int',
+  lightSunDistance: 'float',
+  lightSunAngle: 'float',
+  lightSunSize: 'float',
+  lightSunOrbit: 'float',
   lightLampBrightness: 'float',
   lightBodyBrightness: 'float',
   lightBodyColor: 'float',
@@ -680,16 +715,25 @@ export function coerce(key: PreferenceKey, value: unknown): number | boolean | n
 /**
  * Light settings as first stored, under the names they have now. Glow was the
  * root of the lit fraction, and Lamps had the first two of today's signals, the
- * second of which was all or nothing.
+ * second of which was all or nothing. The Tint was a hue and a saturation.
  */
 export function upgradeLight(
   stored: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const { lightGlow, lightLamps, ...rest } = stored;
+  const { lightGlow, lightLamps, lightTintHue, lightTintSaturation, ...rest } = stored;
+  const tinted = typeof lightTintHue === 'number' || typeof lightTintSaturation === 'number';
   return {
     ...(typeof lightGlow === 'number' ? { lightRatio: lightGlow * lightGlow } : {}),
     ...(lightLamps === undefined ? {} : { lightSignal: lightLamps }),
     ...(lightLamps === 1 ? { lightSoftness: 0 } : {}),
+    ...(tinted
+      ? {
+          lightTintColor: colorOfHue(
+            typeof lightTintHue === 'number' ? lightTintHue : 0.08,
+            typeof lightTintSaturation === 'number' ? lightTintSaturation : 0.8,
+          ),
+        }
+      : {}),
     ...rest,
   };
 }

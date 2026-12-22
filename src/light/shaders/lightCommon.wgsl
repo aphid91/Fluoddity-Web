@@ -3,6 +3,8 @@
 // builds the scene the solver reads) and lightView.wgsl (which draws the result),
 // so a particle is the same lamp in both.
 
+#include "lightColor.wgsl"
+
 const SWATCH_COLOR_COUNT: i32 = 40;
 
 // The colour modes and constants of camBrush.wgsl, repeated here rather than
@@ -24,7 +26,7 @@ struct LightUniforms {
     // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
     medium     : vec4f,
     // xy: radians of hue a pixel step turns in x and in y, in an average trail
-    // z: crossfire gain   w: sprite size
+    // z: glow of walls   w: sprite size
     look       : vec4f,
     // The two signals, SIGNAL_*, and how many bands each spans: x with y, z with w
     signals    : vec4f,
@@ -37,13 +39,16 @@ struct LightUniforms {
     // x: a lamp's own brightness   y: brightness of matter catching light
     // z: how much of its own colour matter keeps   w: moonlight
     matter     : vec4f,
-    // x: how far every particle's colour is pulled to one tint   y: its hue
-    // z: its saturation   w: glow of walls
+    // rgb: the tint   w: how far every particle's colour is pulled to it
     tint       : vec4f,
-    // x: how much of a new solve's scene is taken up   y: crossfire's exponent
+    // x: how much of a new solve's scene is taken up   y: how much of the light
+    // falling on matter it gives back
     // z: how much of a new solve's light is remembered, for Light Received
     // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
+    // x: radians of hue per world unit that static light turns in an average trail
+    // yzw: reserved
+    still      : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }
 
@@ -63,9 +68,8 @@ fn particle_color(e: Entity, mode: i32, entry: vec4f) -> vec3f {
         saturation = SIGNAL_SATURATION;
     }
     let own = hsv2rgb(vec3f(hue, saturation, 1.0));
-    return mix(own, tint_color(), u.tint.x);
+    return mix(own, u.tint.rgb, u.tint.w);
 }
-fn tint_color() -> vec3f { return hsv2rgb(vec3f(u.tint.y, u.tint.z, 1.0)); }
 
 // ---------------------------------------------------------------------------
 // WHO GLOWS
@@ -86,7 +90,7 @@ fn tint_color() -> vec3f { return hsv2rgb(vec3f(u.tint.y, u.tint.z, 1.0)); }
 // spread evenly to begin with, or are places, where even spacing is the point.
 //
 // The including file declares what this reads: `ranks`, `canvas_texture`,
-// `light_texture`, `threads_texture`, `light_sampler`.
+// `light_texture`, `matter_texture`, `light_sampler`.
 // ---------------------------------------------------------------------------
 
 // In step with `DROPDOWN_MODES.lightSignal`.
@@ -164,7 +168,7 @@ fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
             return octaves(length(flow) / CANVAS_VALUE_SCALE, -20.0);
         }
         case SIGNAL_CROWDING: {
-            return octaves(textureSampleLevel(threads_texture, light_sampler, uv, 0.0).a, -3.0);
+            return octaves(textureSampleLevel(matter_texture, light_sampler, uv, 0.0).x, -3.0);
         }
         case SIGNAL_LIGHT: {
             return octaves(textureSampleLevel(light_texture, light_sampler, uv, 0.0).a, -14.0);
@@ -234,14 +238,3 @@ const STAT_TRAIL_SUM : i32 = 513;    // fixed point
 const STAT_TRAIL_COUNT : i32 = 514;
 const STAT_TRAIL_MEAN : i32 = 515;   // f32 bits
 const STATS_WORDS : i32 = 516;
-
-// COLOUR AS (Y, C): a brightness, and a point in the plane whose angle is the
-// hue. Linear both ways, so light adds the same in either form -- and turning C
-// turns the hue, which is all Hue Drag does.
-fn rgb_to_yc(c: vec3f) -> vec3f {
-    return vec3f(c.x + c.y + c.z, 2.0 * c.x - c.y - c.z, 1.7320508 * (c.y - c.z)) / 3.0;
-}
-fn yc_to_rgb(v: vec3f) -> vec3f {
-    let g = 0.8660254 * v.z;
-    return vec3f(v.x + v.y, v.x - 0.5 * v.y + g, v.x - 0.5 * v.y - g);
-}

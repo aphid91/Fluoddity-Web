@@ -12,7 +12,7 @@
 
 @group(0) @binding(0) var<uniform> u : LightUniforms;
 @group(0) @binding(1) var light_texture : texture_2d<f32>;
-@group(0) @binding(2) var threads_texture : texture_2d<f32>;
+@group(0) @binding(2) var matter_texture : texture_2d<f32>;
 @group(0) @binding(3) var light_sampler : sampler;
 @group(0) @binding(4) var<storage, read> entities : array<Entity>;
 @group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
@@ -24,8 +24,7 @@ fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
                                      u.camera.xy, u.camera.z);
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
-    let threads = textureSampleLevel(threads_texture, light_sampler, uv, 0.0).rgb;
-    return vec4f(u.light.y * light + u.look.z * threads, 1.0);
+    return vec4f(u.light.y * light, 1.0);
 }
 
 struct SpriteOut {

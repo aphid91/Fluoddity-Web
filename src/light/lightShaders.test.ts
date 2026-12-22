@@ -22,6 +22,7 @@ const expand = (...parts: string[]): string =>
 const grid = expand('shaders', 'lightGrid.wgsl');
 const solve = expand('shaders', 'lightSolve.wgsl');
 const view = expand('shaders', 'lightView.wgsl');
+const fixed = expand('shaders', 'lightStatic.wgsl');
 const camBrush = expand('..', 'camera', 'shaders', 'camBrush.wgsl');
 const host = (name: string): string => fs.readFileSync(path.join(here, name), 'utf8');
 
@@ -77,6 +78,7 @@ test('a wall blocks light where the overlay shows it as solid', () => {
   assert.equal(constant(grid, 'FIELD_OVERLAY_GAIN'), constant(overlay, 'FIELD_OVERLAY_GAIN'));
   // Walls are the field's rg, trails its ba; and Shadows does not thin a wall.
   assert.match(grid, /let push = textureSampleLevel\(field_texture, light_sampler, uv, 0\.0\)\.rg;/);
+  assert.match(grid, /let wall = wall_density\(push\);/);
   assert.match(grid, /u\.medium\.x \+ sum\.w \* shadow \+ wall\)/);
 });
 
@@ -91,7 +93,7 @@ test('the signals are in the order of the dropdown', () => {
 });
 
 test('textures are sampled at an explicit level', () => {
-  for (const source of [grid, solve, view]) assert.doesNotMatch(source, /textureSample\(/);
+  for (const source of [grid, solve, view, fixed]) assert.doesNotMatch(source, /textureSample\(/);
 });
 
 test('the host and the shaders agree on sizes', () => {
@@ -114,8 +116,25 @@ test('the host and the shaders agree on sizes', () => {
   }
   assert.equal(constant(solver, 'WORKGROUP'), 256);
   assert.equal(constant(solver, 'KEPT_BYTES'), 4 * constant(solve, 'KEPT_WORDS'));
-  assert.match(solve, /arriving_words\(\) -> i32 \{ return select\(3, 7, CROSSFIRE\); \}/);
-  assert.match(solver, /ARRIVING_BYTES = 28;/);
+  assert.equal(constant(solver, 'ARRIVING_BYTES'), 4 * constant(solve, 'ARRIVING_WORDS'));
+  for (const entry of ['splat', 'colors']) {
+    assert.match(grid, new RegExp(`@workgroup_size\\(256\\)\\s*fn ${entry}\\(`));
+  }
+  for (const entry of ['bounce', 'finish_lit']) {
+    assert.match(grid, new RegExp(`@workgroup_size\\(8, 8\\)\\s*fn ${entry}\\(`));
+  }
+  const fixedHost = host('staticLights.ts');
+  assert.match(fixed, /@workgroup_size\(64\)\s*fn march\(/);
+  assert.match(fixed, /@workgroup_size\(8, 8\)\s*fn shine\(/);
+  assert.equal(constant(fixedHost, 'MARCH_WORKGROUP'), 64);
+  assert.equal(constant(fixedHost, 'SHINE_WORKGROUP'), 8);
+});
+
+test('light that goes on bouncing always dies away', () => {
+  // Turning a pure hue by 60 degrees and clipping it makes it a third brighter.
+  assert.ok(constant(grid, 'MAX_ALBEDO') * (4 / 3) < 1);
+  // Eased along with the scene it is added to, or it would pile up in Afterglow.
+  assert.match(grid, /MAX_ALBEDO \* u\.finish\.y \* u\.finish\.x \* matter \* light/);
 });
 
 test('a beam leaves each end of a step the way that end faces', () => {

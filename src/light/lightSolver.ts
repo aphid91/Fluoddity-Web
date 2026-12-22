@@ -30,19 +30,16 @@ import {
 const WORKGROUP = 256;
 const KEPT_BYTES = 12;
 const OTHER_BYTES = 8;
-/** `arriving_words()` in the shader, in bytes, with Crossfire on. */
-const ARRIVING_BYTES = 28;
+/** `ARRIVING_WORDS` in the shader, in bytes. */
+const ARRIVING_BYTES = 12;
 const PARAMS_SIZE = 48;
-const FRAME_SIZE = 32;
+const FRAME_SIZE = 16;
 
 const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
 
-/** The four kernels, twice: tracking the light that passes through, and not. */
-export interface SolverPipelines {
-  readonly crossfire: Readonly<Record<EntryPoint, GPUComputePipeline>>;
-  readonly plain: Readonly<Record<EntryPoint, GPUComputePipeline>>;
-}
+/** The four kernels. */
+export type SolverPipelines = Readonly<Record<EntryPoint, GPUComputePipeline>>;
 
 export async function createSolverPipelines(
   device: GPUDevice,
@@ -54,27 +51,20 @@ export async function createSolverPipelines(
     down: layoutFor(device, 'down', [0, 1, 4, 5, 9], [10], [2, 3]),
     gather: layoutFor(device, 'gather', [0, 1, 4, 9], [11], [2, 3]),
   };
-  const build = async (crossfire: boolean): Promise<Record<EntryPoint, GPUComputePipeline>> => {
-    const built = await Promise.all(
-      ENTRY_POINTS.map((entryPoint) =>
-        device.createComputePipelineAsync({
-          label: `light-${entryPoint}`,
-          layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
-          compute: { module, entryPoint, constants: { CROSSFIRE: crossfire ? 1 : 0 } },
-        }),
-      ),
-    );
-    const [up, around, down, gather] = built;
-    return { up: up!, around: around!, down: down!, gather: gather! };
-  };
-  const [crossfire, plain] = await Promise.all([build(true), build(false)]);
-  return { crossfire, plain };
+  const built = await Promise.all(
+    ENTRY_POINTS.map((entryPoint) =>
+      device.createComputePipelineAsync({
+        label: `light-${entryPoint}`,
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
+        compute: { module, entryPoint },
+      }),
+    ),
+  );
+  const [up, around, down, gather] = built;
+  return { up: up!, around: around!, down: down!, gather: gather! };
 }
 
-/**
- * Explicit rather than `layout: 'auto'`, because the two pipeline sets share
- * bind groups and automatic layouts are never interchangeable.
- */
+/** Explicit, because no one kernel uses every binding of `scene` and `params`. */
 function layoutFor(
   device: GPUDevice,
   label: string,
@@ -111,7 +101,7 @@ export class LightSolver {
   readonly scene: GPUBuffer;
   /** Per pixel: radians of hue per pixel step in x and in y, then which way it shines. */
   readonly vectors: GPUBuffer;
-  /** Two vec4f per pixel: fluence and crossfire, both as (Y, C). */
+  /** Per pixel: fluence, as (Y, C). */
   readonly result: GPUBuffer;
   readonly bytes: number;
 
@@ -143,7 +133,7 @@ export class LightSolver {
     };
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
     this.vectors = make('vectors', pixels * 16, STORAGE | COPY_DST);
-    this.result = make('result', pixels * 32, STORAGE | COPY_SRC);
+    this.result = make('result', pixels * 16, STORAGE | COPY_SRC);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     const unused = make('unused', 16);
 
@@ -196,7 +186,7 @@ export class LightSolver {
           workgroups: Math.ceil(count / WORKGROUP),
           group: device.createBindGroup({
             label: `light-${entryPoint}-${length}`,
-            layout: pipelines.crossfire[entryPoint].getBindGroupLayout(0),
+            layout: pipelines[entryPoint].getBindGroupLayout(0),
             entries: Object.entries({ ...bindings, 2: params, 3: this.frameUniforms }).map(
               ([binding, buffer]) => ({ binding: Number(binding), resource: { buffer } }),
             ),
@@ -239,30 +229,25 @@ export class LightSolver {
     });
 
     this.bytes = this.buffers.reduce((sum, b) => sum + b.size, 0);
-    this.setFrame(false, 0);
+    this.setFrame(false);
   }
 
-  /**
-   * Whether light leaving one edge comes back at the other, and how much
-   * Crossfire prefers lights of one hue. Before the encoder opens.
-   */
-  setFrame(wrap: boolean, kinship: number): void {
+  /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
+  setFrame(wrap: boolean): void {
     this.wrap = wrap;
     const data = new ArrayBuffer(FRAME_SIZE);
     new Int32Array(data)[0] = wrap ? 1 : 0;
-    new Float32Array(data)[4] = kinship;
     this.device.queue.writeBuffer(this.frameUniforms, 0, data);
   }
 
-  encode(encoder: GPUCommandEncoder, crossfire: boolean): void {
-    const pipelines = crossfire ? this.pipelines.crossfire : this.pipelines.plain;
+  encode(encoder: GPUCommandEncoder): void {
     const pass = encoder.beginComputePass({
       label: 'light-solve',
       timestampWrites: timestampWrites('light-solve'),
     });
     for (const step of this.steps) {
       if (step.wrapOnly && !this.wrap) continue;
-      pass.setPipeline(pipelines[step.entryPoint]);
+      pass.setPipeline(this.pipelines[step.entryPoint]);
       pass.setBindGroup(0, step.group);
       pass.dispatchWorkgroups(step.workgroups);
     }

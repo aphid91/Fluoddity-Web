@@ -57,6 +57,13 @@ test('presets saved before bands existed look as they did', () => {
   assert.equal(old?.settings.lightSensitivity, 1);
 });
 
+test('settings stored before today’s are the same colour, and still nobody’s Custom', () => {
+  const old = { lightTintHue: 0.08, lightTintSaturation: 0.8, lightCrossfire: 0.35 };
+  const [preset] = loadLightPresets(fakeStorage(JSON.stringify([{ name: 'Old', settings: old }])));
+  assert.equal(new LightPresets(fakeStorage()).nameOf(preset!.settings), 'Default');
+  assert.equal('lightCrossfire' in preset!.settings, false);
+});
+
 test('what is saved is there after a reload, quality included', () => {
   const storage = fakeStorage();
   assert.ok(new LightPresets(storage).save('  My   look ', NOW));

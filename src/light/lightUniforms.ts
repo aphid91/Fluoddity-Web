@@ -16,6 +16,7 @@ import {
   writeView,
 } from '../camera/cameraUniforms.ts';
 import type { Preferences } from '../prefs/preferences.ts';
+import { rgbOf } from './lightColor.ts';
 import type { LightGrid } from './lightMath.ts';
 
 /** What the user controls. Preferences, not part of a config. */
@@ -64,15 +65,29 @@ export interface LightSettings {
   readonly saturation: number;
   /** 0..1: how far every particle's colour is pulled towards one. */
   readonly tint: number;
-  readonly tintHue: number;
-  readonly tintSaturation: number;
+  /** 0xRRGGBB. */
+  readonly tintColor: number;
 
-  // --- crossfire: the threads where one lamp's light meets another's ---
-  readonly crossfire: number;
-  /** -1..1: from only opposite hues, through any, to only alike ones. */
-  readonly kinship: number;
-  /** The exponent on it: low lifts the faint threads, high keeps the bright. */
-  readonly threadContrast: number;
+  // --- light that is not from particles ---
+  /** 0..1: how much of the light falling on matter it gives back. */
+  readonly bounce: number;
+  /** Hue Drag for the static lights, which have their own. */
+  readonly staticDrag: number;
+  /** Each light: brightness, 0 being off; colour, 0xRRGGBB; the rest is in `StaticLight`. */
+  readonly bar: number;
+  readonly barColor: number;
+  readonly barDistance: number;
+  /** In degrees. */
+  readonly barAngle: number;
+  readonly barLength: number;
+  /** In turns a minute. */
+  readonly barOrbit: number;
+  readonly sun: number;
+  readonly sunColor: number;
+  readonly sunDistance: number;
+  readonly sunAngle: number;
+  readonly sunSize: number;
+  readonly sunOrbit: number;
 
   // --- surfaces ---
   /** Brightness of a lamp itself, and of matter with light on it; 1 is ordinary. */
@@ -113,11 +128,21 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     hueShift: prefs.lightHueShift,
     saturation: prefs.lightSaturation,
     tint: prefs.lightTint,
-    tintHue: prefs.lightTintHue,
-    tintSaturation: prefs.lightTintSaturation,
-    crossfire: prefs.lightCrossfire,
-    kinship: prefs.lightKinship,
-    threadContrast: prefs.lightThreadContrast,
+    tintColor: prefs.lightTintColor,
+    bounce: prefs.lightBounce,
+    staticDrag: prefs.lightStaticDrag,
+    bar: prefs.lightBar,
+    barColor: prefs.lightBarColor,
+    barDistance: prefs.lightBarDistance,
+    barAngle: prefs.lightBarAngle,
+    barLength: prefs.lightBarLength,
+    barOrbit: prefs.lightBarOrbit,
+    sun: prefs.lightSun,
+    sunColor: prefs.lightSunColor,
+    sunDistance: prefs.lightSunDistance,
+    sunAngle: prefs.lightSunAngle,
+    sunSize: prefs.lightSunSize,
+    sunOrbit: prefs.lightSunOrbit,
     lampBrightness: prefs.lightLampBrightness,
     bodyBrightness: prefs.lightBodyBrightness,
     bodyColor: prefs.lightBodyColor,
@@ -136,7 +161,7 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 816 bytes. What the lanes are is in lightCommon.wgsl.
+ * `LightUniforms` -- 832 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
@@ -149,9 +174,10 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
  *   matter     : vec4f      offset 128
  *   tint       : vec4f      offset 144
  *   finish     : vec4f      offset 160
- *   swatches   : vec4f[40]  offset 176
+ *   still      : vec4f      offset 176
+ *   swatches   : vec4f[40]  offset 192
  */
-export const LIGHT_UNIFORM_SIZE = 176 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = 192 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -181,15 +207,6 @@ const MOON_ALPHA = 0.01;
 
 /** Moonlight while a cohort is selected: only it glows, and the rest stay in sight. */
 const SELECTED_MOONLIGHT = 0.75;
-
-/**
- * `KINSHIP`: how much a thread's two lights being of one hue counts, at a full
- * Color Match. With particles' saturation, opposite hues then make no thread.
- */
-const FULL_KINSHIP = 1.5;
-export function kinship(settings: LightSettings): number {
-  return FULL_KINSHIP * settings.kinship;
-}
 
 /**
  * Radians of hue per world unit travelled along a trail of average strength, at
@@ -262,7 +279,7 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     [
       (drag * 2 * halfWidth) / grid.width,
       (drag * 2 * halfHeight) / grid.height,
-      settings.crossfire,
+      settings.wallGlow,
       SPRITE_SIZE * settings.size,
     ],
     16,
@@ -285,16 +302,17 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     ],
     32,
   );
-  f32.set([settings.tint, settings.tintHue, settings.tintSaturation, settings.wallGlow], 36);
+  f32.set([...rgbOf(settings.tintColor), settings.tint], 36);
   f32.set(
     [
       perSolve(1 - settings.afterglow, solves),
-      settings.threadContrast,
+      settings.bounce,
       inputs.running ? perSolve(MEMORY, solves) : 0,
       FULL_BEAM * settings.headlights,
     ],
     40,
   );
-  writeSwatches(f32, 44, inputs.swatches);
+  f32[44] = FULL_HUE_DRAG * settings.staticDrag;
+  writeSwatches(f32, 48, inputs.swatches);
   return buffer;
 }

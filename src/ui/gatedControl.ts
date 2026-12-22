@@ -110,6 +110,12 @@ export function addGatedControl(
   checkbox.on('change', (ev) => {
     if (ctx.isRefreshing()) return;
     if (!ev.value) return;
+    // A real value needs no session to stay open, and one would keep `refresh`
+    // from showing it: the slider would sit at base until it was touched.
+    if (setting.gateOn !== null) {
+      ctx.send({ kind: 'editSetting', setting, value: nudged(setting) });
+      return;
+    }
     // Open the session HERE as well as dispatching, so the control visibly
     // responds on this frame rather than waiting for the nudged value to come
     // back round through the next status (`gated_controls.py:199-203`).

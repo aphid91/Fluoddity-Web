@@ -106,7 +106,8 @@ export function isOff(setting: Setting, value: number): boolean {
 }
 
 /**
- * The value ticking the checkbox sets: one epsilon of position off base.
+ * The value ticking the checkbox sets: `gateOn` where the setting names one, and
+ * otherwise one epsilon of position off base.
  *
  * **Must land strictly outside the off zone** (`isOff` tests `<=`), or the
  * control would re-derive as off in the same frame and never open. Steps away
@@ -115,6 +116,7 @@ export function isOff(setting: Setting, value: number): boolean {
  * (`gated_controls.py:84-95`).
  */
 export function nudged(setting: Setting): number {
+  if (setting.gateOn !== null) return setting.gateOn;
   if (setting.kind === GATED_INT) {
     return Math.trunc(setting.gateBase) + 1;
   }

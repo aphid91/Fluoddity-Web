@@ -1541,7 +1541,9 @@ Camera draws PARTICLES.
 | `lightMath.ts` | Grid shape, ray counts, angular weights. A pure leaf |
 | `lightUniforms.ts` | What each slider means in physical units, and the one uniform |
 | `lightSolver.ts`, `lightSolve.wgsl` | The solve: buffers and dispatch order; the kernels |
-| `lightGrid.wgsl` | Particles onto the grid before the solve, textures out of it after |
+| `lightGrid.wgsl` | Particles onto the grid before the solve, textures out of it after; Bounce Light |
+| `beams.ts`, `staticLights.ts`, `lightStatic.wgsl` | The Bar and the Sun: where they are, the passes, the shader |
+| `lightColor.ts`, `lightColor.wgsl` | A colour as one number, and as (Y, C) |
 | `lightView.ts`, `lightView.wgsl` | The class the Camera calls, and the drawing |
 | `lightPresets.ts`, `ui/lightPresetControl.ts` | Named sets of every Light setting, and the dropdown both apps use |
 
@@ -1595,8 +1597,35 @@ nothing about the light, and the sprites are sharp however coarse it is.
   the blinking of particles on the edge of a band. A reset drops it (`forget`), and
   the first solve afterwards is taken up whole. The ranks and the average trail are
   kept: they are a scale to read signals on, not light.
-- **Crossfire** draws the light that passes *through* each point on its way
-  between two lamps, favouring lamps of similar hue.
+- **Bounce Light**: matter gives back some of the light that reached it last solve,
+  in its own colour, so shadows fill in. One bounce a solve, and each feeds the
+  next. It is a source like any other, eased with the rest of the scene. At most
+  0.7 is given back: clipping a hue that Hue Drag has turned can add a third, and
+  the two together have to stay below one or the light would grow for ever. Haze
+  gives nothing back, or it would wash out every shadow.
+
+### The Bar and the Sun
+
+Two lights that are not particles and may be outside the world. The solver's grid
+ends at the world's edge and its shortest rays have eight directions, so it can
+neither hold them nor give them hard shadows. Light only adds, so they are done
+apart and summed in `finish_lit`.
+
+Both are a line facing the middle of the world, lit as 1 to 32 points. For each
+point, `march` sends a fan of rays across the world and records how much light has
+got how far, a shadow map in polar coordinates; `shine` then looks every pixel up in
+it. How many points depends on how far apart their shadows would fall (`beams.ts`),
+so the Bar takes 32 and a distant Sun a few.
+
+- **Distance 1 is the world's edge**, on every side. Brightness is held at the middle
+  of the world, so distance changes the shadows and not the exposure. Inside, it
+  stops growing.
+- **They light everything the lamps do**: air, particles, Light Received, bounces.
+- **Static Hue Drag** is theirs alone, and zero by default. Light Strength is not
+  theirs either: it is about lamps.
+- **A Wrap world does not repeat them.** They enter it once, from outside.
+- **Off means free.** Off, no pass of theirs or of Bounce Light runs; and until one
+  is first turned on, its pipelines and buffers do not exist.
 
 ### The solve
 
@@ -1606,8 +1635,7 @@ independent. `lightSolve.wgsl`'s header explains it in full. In short: rays of
 one pixel are joined into rays of 2, 4, 8 … pixels (`up`), and then the same
 arithmetic is run backwards (`down`), which is backpropagation through a total,
 E, of every pair of pixels' light on each other. dE/d(light) at a pixel is the
-light reaching it. dE/d(transmittance) is the light passing through it, which is
-Crossfire, and costs only wider rays because `down` is already running.
+light reaching it.
 
 Two changes from the published method:
 
@@ -1629,8 +1657,10 @@ present shader agrees with a float64 model to 0.2%, which is fp16's share.
 About 4x per step of Light Quality. On an RTX 5060 the solve is 0.8 ms at 256²
 and 3.2 ms at 512², and an Intel integrated GPU takes 15-19 ms at 256². Auto
 times a few solves when the view is first opened and picks 512², 256² or 128².
-Memory is 30 MB at 256² and four times that per step. Crossfire at zero uses a
-variant that skips its share, about a quarter of the solve.
+Those times are from when the solve also tracked the light passing through each
+pixel, about a quarter of the work, so it should be somewhat faster now.
+Memory is about 23 MB at 256² and four times that per step. The Bar and the Sun, and
+Bounce Light, have not been timed on a real GPU.
 
 The light is solved once per displayed frame, whatever Motion Blur is. **Light
 Every Sample**, in the Recording Controls, solves it for each blur sample instead.

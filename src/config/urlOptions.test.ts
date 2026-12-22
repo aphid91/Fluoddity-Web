@@ -405,6 +405,15 @@ test('Light settings a link may not have become the default', () => {
   }
 });
 
+test('a link from when the Tint was a hue and a saturation keeps its color', () => {
+  const { light } = parseUrlOptions(
+    '?light=TintHue_0.3333_TintSaturation_1_Crossfire_0.35_Kinship_1_Haze_1.2',
+  ).settings;
+  assert.deepEqual(light, {
+    ...lightFieldsOf(DEFAULT_PREFERENCES), lightHaze: 1.2, lightTintColor: 0x00ff00,
+  });
+});
+
 test('lighting is one row, unless it is already on and the same', () => {
   const { settings } = parseUrlOptions(LIGHT_LINK);
   const from = (prefs: typeof DEFAULT_PREFERENCES, mode: 'particles' | 'light') =>

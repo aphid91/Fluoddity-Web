@@ -58,11 +58,11 @@ test('Auto never picks more than a slow machine can do', () => {
 });
 
 test('the largest grid stays inside the default storage binding limit', () => {
-  // 28 bytes: an arriving ray with Crossfire on, the widest thing stored.
+  // 12 bytes: a kept ray or an arriving one, the widest things stored per ray.
   for (const aspect of [0.25, 1, 4]) {
     const { width, height } = gridFor(1024, aspect);
     const rays = Math.max(rayCount(width, height, 1), rayCount(height, width, 1));
-    assert.ok(rays * 28 <= 128 * 2 ** 20, `aspect ${aspect}: ${rays * 28} bytes`);
+    assert.ok(rays * 12 <= 128 * 2 ** 20, `aspect ${aspect}: ${rays * 12} bytes`);
   }
 });
 

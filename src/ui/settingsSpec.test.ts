@@ -353,7 +353,7 @@ test('grouped preserves declaration order and omits empty groups', () => {
     advanced.map(([name]) => name),
     ['Population', 'Sensors', 'Forces', 'Trails', 'Appearance',
      'Advanced', 'Simulation', 'Display', 'Light', 'Light Emitters', 'Light Color',
-     'Light Crossfire', 'Light Surfaces', 'Behavior', 'Archive'],
+     'Light Bar', 'Light Sun', 'Light Surfaces', 'Behavior', 'Archive'],
   );
   // 'Trails' holds one ADVANCED entry, so Basic must not render it.
   const basic = grouped(false, [CONFIG, WORLD, PREFS]);

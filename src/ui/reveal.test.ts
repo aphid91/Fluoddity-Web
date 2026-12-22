@@ -30,6 +30,7 @@ import {
   type Source,
   BOOL,
   CONFIG,
+  GATED,
   PREFS,
   SETTINGS,
   WORLD,
@@ -72,16 +73,16 @@ test('every revealsOn resolves to a real gate or a real field', () => {
       `${setting.label}: revealsOn "${setting.revealsOn}" resolved to nothing`,
     );
     if (reveal.kind === 'field') {
-      // A field form must name a real BOOL on the SAME source, or it can never
-      // be true and the control is hidden forever.
+      // A field form must name a real switch on the SAME source, or it can never
+      // be true and the control is hidden forever. A GATED slider is one too when
+      // its off is zero: the static lights hang off their own brightness.
       const owner = settingFor(setting.source, reveal.field);
       assert.ok(
         owner !== null,
         `${setting.label}: revealsOn "${reveal.field}" is not a field on ${setting.source}`,
       );
-      assert.equal(
-        owner.kind,
-        BOOL,
+      assert.ok(
+        owner.kind === BOOL || (owner.kind === GATED && owner.gateBase === 0),
         `${setting.label}: revealsOn "${reveal.field}" is not a checkbox`,
       );
     }

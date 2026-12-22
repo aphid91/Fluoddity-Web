@@ -43,7 +43,7 @@ import {
   type LightPresetSettings,
   lightFieldsOf,
 } from '../light/lightPresets.ts';
-import { DEFAULT_PREFERENCES, type Preferences, coerce } from '../prefs/preferences.ts';
+import { DEFAULT_PREFERENCES, type Preferences, coerce, upgradeLight } from '../prefs/preferences.ts';
 import { PREFS, settingFor } from '../ui/settingsSpec.ts';
 
 /**
@@ -174,13 +174,16 @@ function lightParam(prefs: Preferences): string {
 function parseLight(raw: string | null): LightPresetSettings | null {
   if (raw === null) return null;
   const parts = raw.split('_');
-  const given = new Map<string, string>();
-  for (let i = 0; i + 1 < parts.length; i += 2) given.set(`light${parts[i]!}`, parts[i + 1]!);
+  const old: Record<string, number> = {};
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (parts[i + 1]!.trim() !== '') old[`light${parts[i]!}`] = Number(parts[i + 1]);
+  }
+  const given = upgradeLight(old);
 
   const settings: Record<LightField, number> = lightFieldsOf(DEFAULT_PREFERENCES);
   let usable = false;
   for (const field of LIGHT_FIELDS) {
-    const value = boundedNumber(given.get(field) ?? null, field);
+    const value = boundedNumber(field in given ? String(given[field]) : null, field);
     // `coerce` changes a fraction given for a dropdown, which is not a choice.
     if (value === null || coerce(field, value) !== value) continue;
     settings[field] = value;

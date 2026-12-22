@@ -6,7 +6,13 @@
 //   splat    every particle adds its shadow, and its glow if it has one
 //   resolve  sums -> (source colour, extinction), and the trail field -> how it
 //            turns the light's hue
-//   finish   the solved light -> two filterable textures
+//   finish   the solved light -> a filterable texture
+//
+// And only while something needs them:
+//
+//   colors   what colour the matter in each pixel is     (Bounce Light)
+//   bounce   some of the last solve's light, given back  (Bounce Light)
+//   finish_lit   `finish`, and the static lights as well
 //
 // The grid covers the world exactly and is stored in canvas-texture order: row 0
 // is the row canvas uv.y = 0 samples. Every consumer goes through world_to_uv,
@@ -26,15 +32,21 @@
 @group(0) @binding(7) var light_sampler : sampler;
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
 @group(0) @binding(9) var light_out : texture_storage_2d<rgba16float, write>;
-@group(0) @binding(10) var threads_out : texture_storage_2d<rgba16float, write>;
+// What the static lights travel through: x: extinction   yz: how they turn, in
+// radians per world unit in x and in y
+@group(0) @binding(10) var matter_out : texture_storage_2d<rgba16float, write>;
 // The painted field: walls in rg, trails in ba.
 @group(0) @binding(11) var field_texture : texture_2d<f32>;
-// What `finish` wrote last solve, for the signals that are about surroundings.
+// What the last solve left, for the signals that are about surroundings.
 @group(0) @binding(12) var light_texture : texture_2d<f32>;
-@group(0) @binding(13) var threads_texture : texture_2d<f32>;
+@group(0) @binding(13) var matter_texture : texture_2d<f32>;
 @group(0) @binding(14) var<storage, read_write> ranks : array<f32, RANK_WORDS>;
 // Per pixel, how bright it has been lately.
 @group(0) @binding(15) var<storage, read_write> memory : array<f32>;
+// Three per pixel: the colours of the matter in it, summed as `deposits` are.
+@group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
+// What lightStatic.wgsl adds up.
+@group(0) @binding(17) var<storage, read> static_light : array<vec4f>;
 
 const DEPOSITS : i32 = 6;
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
@@ -74,21 +86,40 @@ fn survey(@builtin(global_invocation_id) gid: vec3u) {
     }
 }
 
+/// Where a particle falls between the four pixels around it.
+struct Place { corner : vec2f, f : vec2f, }
+fn grid_place(e: Entity) -> Place {
+    let at = world_to_uv(e_pos(e), u.canvas_res.xy) * vec2f(u.grid.xy) - 0.5;
+    return Place(floor(at), fract(at));
+}
+fn corner_share(at: Place, o: vec2f) -> f32 {
+    return mix(1.0 - at.f.x, at.f.x, o.x) * mix(1.0 - at.f.y, at.f.y, o.y);
+}
+fn deposit_bulk(e: Entity) -> f32 { return DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH; }
+
+/// Extinction per world unit, for each particle's worth of deposit in a pixel.
+fn shadow_scale() -> f32 {
+    let pixel = 2.0 * world_half_extent_from_res(u.canvas_res.xy) / vec2f(u.grid.xy);
+    return u.medium.y * ORDINARY_WIDTH / (pixel.x * pixel.y);
+}
+/// Extinction of the painted wall that pushes this way.
+fn wall_density(push: vec2f) -> f32 {
+    let solid = 1.0 - exp(-FIELD_OVERLAY_GAIN * length(push));
+    // Squared: the faint skirt of a stroke should not fog the air beside it.
+    return u.medium.z * solid * solid;
+}
+
 @compute @workgroup_size(256)
 fn splat(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= u32(u.grid.z)) { return; }
     let e = entities[gid.x];
     if (e_is_dead(e)) { return; }
 
-    let size = vec2f(u.grid.xy);
-    let at = world_to_uv(e_pos(e), u.canvas_res.xy) * size - 0.5;
-    let corner = floor(at);
-    let f = at - corner;
-
+    let at = grid_place(e);
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
     let glow = particle_glow(e, gid.x);
     let beamed = u.finish.w != 0.0;
-    let bulk = DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH;
+    let bulk = deposit_bulk(e);
     let color = glow * emitted(particle_color(e, u.grid.w, entry));
     // One at rest faces nowhere, and shines all round.
     let facing = color.x * e_vel(e) / max(length(e_vel(e)), 1e-20);
@@ -97,9 +128,9 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
     // grid slides rather than hops.
     for (var k = 0u; k < 4u; k++) {
         let o = strip_corner(k);
-        let pixel = vec2i(corner + o);
+        let pixel = vec2i(at.corner + o);
         if (any(pixel < vec2i(0)) || any(pixel >= u.grid.xy)) { continue; }
-        let w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) * bulk;
+        let w = corner_share(at, o) * bulk;
         let i = DEPOSITS * (pixel.y * u.grid.x + pixel.x);
         atomicAdd(&deposits[i + 3], i32(w));
         // Most particles are dark, and an atomic is the dear part of this loop.
@@ -163,19 +194,19 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // Extinction is particles per unit area times how wide a shadow each casts.
     // Light and shadow come from the same matter: a pixel's source colour is its
     // glow averaged over everything in it that stops light, haze included.
-    let pixel = 2.0 * world_half_extent_from_res(u.canvas_res.xy) / vec2f(u.grid.xy);
-    let shadow = u.medium.y * ORDINARY_WIDTH / (pixel.x * pixel.y);
+    let shadow = shadow_scale();
     let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
     let push = textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg;
-    let solid = 1.0 - exp(-FIELD_OVERLAY_GAIN * length(push));
-    // Squared: the faint skirt of a stroke should not fog the air beside it.
-    let wall = u.medium.z * solid * solid;
+    let wall = wall_density(push);
     var now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow + wall);
-    if (u.tint.w > 0.0 && wall > 0.0) {
+    if (u.look.z > 0.0 && wall > 0.0) {
         // A glowing wall is coloured by which way it pushes.
         let own = hsv2rgb(vec3f(atan2(push.y, push.x) / (2.0 * PI), SIGNAL_SATURATION, 1.0));
-        now += vec4f(u.tint.w * wall * emitted(mix(own, tint_color(), u.tint.x)), 0.0);
+        now += vec4f(u.look.z * wall * emitted(mix(own, u.tint.rgb, u.tint.w)), 0.0);
     }
+    // Here and not when the light is drawn, so that light given back by `bounce`,
+    // which has been through this once, is not made stronger again.
+    now = vec4f(now.xyz * u.light.x, now.w);
 
     // Eased, by default over a couple of frames: signals are noisy, and a particle
     // on the edge of a band blinks, which one sprite hides and the air it lights
@@ -195,7 +226,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
         let headings = vec2f(f32(atomicExchange(&deposits[at + 4], 0)),
                              f32(atomicExchange(&deposits[at + 5], 0))) / DEPOSIT_SCALE;
         let last = vectors[i].zw * length(vectors[i].zw) / (full * abs(full));
-        let heading = mix(last * before.x, headings * shadow, taken) / max(eased.x, 1e-9);
+        let heading = mix(last * before.x, u.light.x * headings * shadow, taken) / max(eased.x, 1e-9);
         // Its length is how far they agree. In most crowds that is about a third,
         // which would leave hardly a beam: the root makes more of it.
         let agreement = min(length(heading), 1.0);
@@ -212,27 +243,86 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
     vectors[i] = vec4f(u.look.xy * flow / average, facing);
+    textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, u.still.x * flow / average, 0.0));
+}
+
+// ---------------------------------------------------------------------------
+// Bounce Light: matter gives back some of the light that reached it last solve,
+// in its own colour. One bounce per solve, and so all of them before long.
+// ---------------------------------------------------------------------------
+
+// The most that is ever given back. Turning a saturated hue can take it out of
+// range, and clipping it then adds up to a third: this times that is still below
+// one, so light going round and round always dies away.
+const MAX_ALBEDO : f32 = 0.7;
+
+@compute @workgroup_size(256)
+fn colors(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= u32(u.grid.z)) { return; }
+    let e = entities[gid.x];
+    if (e_is_dead(e)) { return; }
+    let at = grid_place(e);
+    let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];
+    // As the sprites have it.
+    let color = mix(vec3f(1.0), particle_color(e, u.grid.w, entry), u.matter.z);
+    for (var k = 0u; k < 4u; k++) {
+        let o = strip_corner(k);
+        let pixel = vec2i(at.corner + o);
+        if (any(pixel < vec2i(0)) || any(pixel >= u.grid.xy)) { continue; }
+        let share = vec3i(color * corner_share(at, o) * deposit_bulk(e));
+        let i = 3 * (pixel.y * u.grid.x + pixel.x);
+        atomicAdd(&bodies[i], share.x);
+        atomicAdd(&bodies[i + 1], share.y);
+        atomicAdd(&bodies[i + 2], share.z);
+    }
 }
 
 @compute @workgroup_size(8, 8)
-fn finish(@builtin(global_invocation_id) gid: vec3u) {
+fn bounce(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
+    let sum = vec3f(f32(atomicExchange(&bodies[3 * i], 0)),
+                    f32(atomicExchange(&bodies[3 * i + 1], 0)),
+                    f32(atomicExchange(&bodies[3 * i + 2], 0))) / DEPOSIT_SCALE;
+    let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
+    // Walls are white. Haze gives back nothing, or it would fill every shadow.
+    let wall = wall_density(textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg);
+    let matter = sum * shadow_scale() + wall;
+    let light = textureLoad(light_texture, vec2i(gid.xy), 0).rgb;
+    // Taken up as slowly as the rest of the scene is, which it is eased along with
+    // from here on. `resolve` has already divided by the extinction.
+    let given = rgb_to_yc(MAX_ALBEDO * u.finish.y * u.finish.x * matter * light)
+        / max(scene[i].w, 1e-9);
+    let before = scene[i].x;
+    scene[i] += vec4f(given, 0.0);
+    // Only lamps face a way, so the more of this there is the less the pixel does.
+    // The root is `resolve`'s, which undoes it next time.
+    vectors[i] = vec4f(vectors[i].xy, vectors[i].zw * sqrt(before / max(scene[i].x, 1e-9)));
+}
+
+/// `fixed` is what the static lights bring, in rgb, and how bright that is.
+fn finish_pixel(pixel: vec2i, i: i32, fixed: vec4f) {
     // Fluence runs to 2 pi times the source; stored so that 1 is "surrounded".
-    let light = result[2 * i].xyz / (2.0 * PI);
-    // Crossfire is one light TIMES another. Its root would be on light's own
-    // scale, but also lifts the faintest threads into a wash that covers
-    // everything; the default exponent of 0.7 lies between the two.
-    let t = result[2 * i + 1].xyz * u.light.x * u.light.x;
-    let threads = 1.6 * max(yc_to_rgb(t), vec3f(0.0)) * pow(max(t.x, 1e-9), u.finish.y - 1.0);
+    let light = result[i].xyz / (2.0 * PI);
 
     // How bright it has been here lately, for particles that glow by the light
     // they are in. Over a second or so, because that is a loop: with no delay in
     // it, everyone would answer everyone else's light by strobing. Not at all
     // while paused, or the loop would go on without the simulation.
-    memory[i] = mix(memory[i], max(light.x, 0.0), u.finish.z);
+    memory[i] = mix(memory[i], max(light.x, 0.0) + fixed.w, u.finish.z);
+    textureStore(light_out, pixel, vec4f(max(yc_to_rgb(light), vec3f(0.0)) + fixed.rgb, memory[i]));
+}
 
-    let shown = u.light.x * max(yc_to_rgb(light), vec3f(0.0));
-    textureStore(light_out, vec2i(gid.xy), vec4f(shown, memory[i]));
-    textureStore(threads_out, vec2i(gid.xy), vec4f(min(threads, vec3f(60000.0)), scene[i].w));
+@compute @workgroup_size(8, 8)
+fn finish(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
+    finish_pixel(vec2i(gid.xy), i32(gid.y) * u.grid.x + i32(gid.x), vec4f(0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
+    let i = i32(gid.y) * u.grid.x + i32(gid.x);
+    let fixed = static_light[i].xyz;
+    finish_pixel(vec2i(gid.xy), i, vec4f(max(yc_to_rgb(fixed), vec3f(0.0)), fixed.x));
 }

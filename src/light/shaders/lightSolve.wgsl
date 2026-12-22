@@ -3,8 +3,8 @@
 //
 // Reciprocal holographic radiance cascades: the method is Orion Reed's
 // (github.com/OrionReed/radiance), this implementation is ours. It differs in
-// what it carries (hue as an angle that the trail field turns, and the light
-// passing THROUGH each pixel) and in its world (any aspect, and a torus).
+// what it carries (hue as an angle that the trail field turns) and in its world
+// (any aspect, and a torus).
 //
 // THE IDEA. A ray segment is three numbers: the light leaving its far end (F),
 // the light leaving its near end (B), and what it lets through (T). Two
@@ -21,10 +21,7 @@
 // WHY BACKWARDS IS THE WHOLE TRICK. Let E sum, over all pairs of pixels, the
 // light of one times the light of the other times what the air between them lets
 // through. `up` computes E, so `down` is its derivative -- backpropagation --
-// and two derivatives are worth having:
-//
-//     dE/d(light)          what ARRIVES at a pixel      -> the fluence
-//     dE/d(transmittance)  what PASSES THROUGH a pixel  -> Crossfire
+// and dE/d(light) at a pixel is what ARRIVES there: the fluence.
 //
 // COLOUR IS (Y, C): a brightness and a complex number whose angle is the hue.
 // T is then (t, u): t dims, and u dims AND TURNS. Turning by the line integral
@@ -53,10 +50,6 @@ struct Params {
 }
 struct Frame {
     world : vec4i,   // x: 1 when the world wraps   yzw: reserved
-    // x: how strongly a thread prefers two lights of the same hue, or if negative
-    // of opposite ones. With particles' saturation 1.5 takes the other kind to
-    // about zero.   yzw: reserved
-    cross : vec4f,
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
@@ -70,21 +63,18 @@ struct Frame {
 @group(0) @binding(8) var<storage, read_write> other_out : array<vec2u>;
 @group(0) @binding(9) var<storage, read> arriving_in : array<u32>;
 @group(0) @binding(10) var<storage, read_write> arriving_out : array<u32>;
-@group(0) @binding(11) var<storage, read_write> result : array<vec4f>;  // two per pixel: fluence, crossfire
-
-// Whether the light passing through is tracked. Off, `down` carries 3 words per
-// ray instead of 7, so a Crossfire of zero costs nothing.
-override CROSSFIRE : bool = true;
+@group(0) @binding(11) var<storage, read_write> result : array<vec4f>;  // fluence
 
 // How many times round a Wrap world light is followed. The haze has all but
 // extinguished it by then; a hard stop would show as a step at the world's seam.
 const LAPS : i32 = 4;
 
-// Arriving light rides this far above its real value. Crossfire is a product of
-// two dim numbers times a small angle, which fp16 would otherwise flush.
+// Arriving light rides this far above its real value. It is a dim number times a
+// small angle, which fp16 would otherwise flush.
 const ARRIVING_SCALE : f32 = 64.0;
 
 const KEPT_WORDS : i32 = 3;
+const ARRIVING_WORDS : i32 = 3;
 
 fn cols() -> i32 { return params.level.z; }
 fn rows() -> i32 { return params.level.w; }
@@ -127,28 +117,6 @@ fn join(p: Ray, q: Ray) -> Ray {
                vec3f(p.T.x * q.T.x, cmul(p.T.yz, q.T.yz)));
 }
 
-// Every pair of lights whose sightline passes through a segment, summed. L is
-// the light arriving at its near end, R at its far end. Seven numbers because a
-// thread's colour is bilinear in the two and each half of it turns differently:
-//   a = Y_L Y_R    r = Y_L C_R    l = Y_R C_L    k = conj(C_L) C_R
-struct Pairs { a : f32, r : vec2f, l : vec2f, k : vec2f, }
-fn no_pairs() -> Pairs { return Pairs(0.0, vec2f(0.0), vec2f(0.0), vec2f(0.0)); }
-fn pair(L: vec3f, R: vec3f) -> Pairs {
-    return Pairs(L.x * R.x, L.x * R.yz, R.x * L.yz, cmul(conj(L.yz), R.yz));
-}
-/// The far end retreats past `T`: R has further to come.
-fn shorten_far(p: Pairs, T: vec3f) -> Pairs {
-    let u = conj(T.yz);
-    return Pairs(p.a * T.x, cmul(u, p.r), p.l * T.x, cmul(u, p.k));
-}
-/// The near end advances past `T`: L has further to come.
-fn shorten_near(p: Pairs, T: vec3f) -> Pairs {
-    return Pairs(p.a * T.x, p.r * T.x, cmul(T.yz, p.l), cmul(conj(T.yz), p.k));
-}
-fn add_pairs(a: Pairs, b: Pairs, w: f32) -> Pairs {
-    return Pairs(a.a + w * b.a, a.r + w * b.r, a.l + w * b.l, a.k + w * b.k);
-}
-
 // ---------------------------------------------------------------------------
 // Storage. fp16 throughout.
 // ---------------------------------------------------------------------------
@@ -164,31 +132,18 @@ fn read_other(index: i32) -> vec3f {
     return vec3f(unpack2x16float(o.x), unpack2x16float(o.y).x);
 }
 
-struct Arriving { near : vec3f, far : vec3f, pairs : Pairs, }
-fn arriving_words() -> i32 { return select(3, 7, CROSSFIRE); }
+struct Arriving { near : vec3f, far : vec3f, }
 fn read_arriving(index: i32) -> Arriving {
-    let i = index * arriving_words();
+    let i = index * ARRIVING_WORDS;
     let b = unpack2x16float(arriving_in[i + 1]);
-    var pairs = no_pairs();
-    if (CROSSFIRE) {
-        let e = unpack2x16float(arriving_in[i + 6]);
-        pairs = Pairs(e.x, unpack2x16float(arriving_in[i + 3]),
-                      unpack2x16float(arriving_in[i + 4]), unpack2x16float(arriving_in[i + 5]));
-    }
     return Arriving(vec3f(unpack2x16float(arriving_in[i]), b.x),
-                    vec3f(b.y, unpack2x16float(arriving_in[i + 2])), pairs);
+                    vec3f(b.y, unpack2x16float(arriving_in[i + 2])));
 }
 fn write_arriving(index: i32, v: Arriving) {
-    let i = index * arriving_words();
+    let i = index * ARRIVING_WORDS;
     arriving_out[i] = pack2x16float(v.near.xy);
     arriving_out[i + 1] = pack2x16float(vec2f(v.near.z, v.far.x));
     arriving_out[i + 2] = pack2x16float(v.far.yz);
-    if (CROSSFIRE) {
-        arriving_out[i + 3] = pack2x16float(v.pairs.r);
-        arriving_out[i + 4] = pack2x16float(v.pairs.l);
-        arriving_out[i + 5] = pack2x16float(v.pairs.k);
-        arriving_out[i + 6] = pack2x16float(vec2f(v.pairs.a, 0.0));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +271,7 @@ fn around(@builtin(global_invocation_id) gid: vec3u) {
         far = read_other(ahead) + through(turn_back(read_kept(ahead).T), far);
     }
     let w = cones[params.work.z + id.rise + length] * ARRIVING_SCALE;
-    write_arriving(index, Arriving(w * near, w * far, add_pairs(no_pairs(), pair(near, far), w)));
+    write_arriving(index, Arriving(w * near, w * far));
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +288,7 @@ fn sibling(length: i32, block: i32, rise: i32, row: i32) -> Kept {
 }
 
 fn parent(length: i32, block: i32, rise: i32, row: i32) -> Arriving {
-    if (params.work.y == 1 && !wraps()) { return Arriving(vec3f(0.0), vec3f(0.0), no_pairs()); }
+    if (params.work.y == 1 && !wraps()) { return Arriving(vec3f(0.0), vec3f(0.0)); }
     return read_arriving(slot(length, block, rise, row));
 }
 
@@ -346,7 +301,7 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
     if (id.row >= wrap_rows()) { return; }
 
     let first = (id.block & 1) == 0;
-    var out = Arriving(vec3f(0.0), vec3f(0.0), no_pairs());
+    var out = Arriving(vec3f(0.0), vec3f(0.0));
     for (var bend = -1; bend <= 1; bend++) {
         let rise = 2 * id.rise + bend;
         let w = join_weight(2 * length, rise, bend);
@@ -357,20 +312,12 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
             let m = parent(2 * length, id.block / 2, rise, id.row);
             out.near += w * m.near;
             out.far += w * (cone * q.light + through(turn_back(q.T), m.far));
-            if (CROSSFIRE) {
-                out.pairs = add_pairs(out.pairs, pair(m.near, q.light), w);
-                out.pairs = add_pairs(out.pairs, shorten_far(m.pairs, q.T), w);
-            }
         } else {
             let start = wrap_row(id.row - (rise - id.rise));
             let p = sibling(length, id.block - 1, rise - id.rise, start);
             let m = parent(2 * length, id.block / 2, rise, start);
             out.near += w * (cone * p.light + through(p.T, m.near));
             out.far += w * m.far;
-            if (CROSSFIRE) {
-                out.pairs = add_pairs(out.pairs, pair(p.light, m.far), w);
-                out.pairs = add_pairs(out.pairs, shorten_near(m.pairs, p.T), w);
-            }
         }
     }
     write_arriving(index, out);
@@ -379,8 +326,6 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
 // ---------------------------------------------------------------------------
 // gather: what the one-pixel rays through a pixel bring it
 // ---------------------------------------------------------------------------
-
-fn thread(p: Pairs) -> vec3f { return vec3f(max(0.0, p.a + frame.cross.x * p.k.x), p.r + p.l); }
 
 @compute @workgroup_size(256)
 fn gather(@builtin(global_invocation_id) gid: vec3u) {
@@ -391,7 +336,6 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
 
     var light = vec3f(0.0);
     var own = 0.0;
-    var threads = vec3f(0.0);
     for (var rise = -1; rise <= 1; rise++) {
         let cone = cones[rise + 1] * ARRIVING_SCALE;
         let me = half_step(col, rise, row);
@@ -407,18 +351,10 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
         light += me.lit * (n.far + cone * p.F + through(p.T, n.near));
 
         own += 4.0 * cone * (me.length - me.lit);
-        if (CROSSFIRE) {
-            let near = add_pairs(pair(m.near, q.B), shorten_far(m.pairs, q.T), 1.0);
-            let far = add_pairs(pair(p.F, n.far), shorten_near(n.pairs, p.T), 1.0);
-            // Two lights that cross here have crossed ALL of this pixel between
-            // them, wherever in it they are measured: hence length, not `lit`.
-            threads += me.length * (thread(shorten_far(near, me.T)) + thread(shorten_near(far, me.T)));
-        }
     }
     let i = grid_index(col, row);
     let fluence = (light + own * scene[i].xyz) / ARRIVING_SCALE;
-    var before = array<vec3f, 2>(vec3f(0.0), vec3f(0.0));
-    if (params.level.y == 1) { before = array<vec3f, 2>(result[2 * i].xyz, result[2 * i + 1].xyz); }
-    result[2 * i] = vec4f(before[0] + fluence, 0.0);
-    result[2 * i + 1] = vec4f(before[1] + threads / ARRIVING_SCALE, 0.0);
+    // The second pass adds to the first.
+    let before = select(vec3f(0.0), result[i].xyz, params.level.y == 1);
+    result[i] = vec4f(before + fluence, 0.0);
 }

@@ -32,6 +32,7 @@ import { saveSandPreferences as savePreferences } from './sandPreferences.ts';
 import {
   BOOL,
   CHOICE,
+  COLOR,
   CONFIG,
   INPUT,
   INT,
@@ -1343,6 +1344,10 @@ function paramsFor(setting: Setting): Record<string, unknown> {
     return params;
   }
   if (setting.kind === BOOL) return params;
+  if (setting.kind === COLOR) {
+    params['view'] = 'color';
+    return params;
+  }
   params['min'] = setting.lo;
   params['max'] = setting.hi;
   if (setting.kind === INT) params['step'] = 1;

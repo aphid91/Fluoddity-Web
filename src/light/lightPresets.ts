@@ -19,6 +19,7 @@ import {
   coerce,
   upgradeLight,
 } from '../prefs/preferences.ts';
+import { colorOfHue } from './lightColor.ts';
 
 export type LightField = Extract<PreferenceKey, `light${string}`>;
 export type LightPresetSettings = Readonly<Partial<Record<LightField, number>>>;
@@ -53,13 +54,11 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
     // Hard edges: with a third lit, the next cohort in line is just outside.
     lightSoftness: 0,
     lightHueDrag: 0.9,
-    lightCrossfire: 0,
     lightHaze: 0,
     lightShadows: 0.2,
     lightAir: 0.4,
     lightTint: 1,
-    lightTintHue: 0.09,
-    lightTintSaturation: 0.6,
+    lightTintColor: colorOfHue(0.09, 0.6),
     lightMoonlight: 0,
   }),
   // Whoever is in the dark lights up, and so is no longer in the dark.
@@ -73,9 +72,7 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
     lightAfterglow: 0.85,
     lightHueDrag: 0.5,
     lightTint: 0.85,
-    lightTintHue: 0.17,
-    lightTintSaturation: 0.75,
-    lightCrossfire: 0,
+    lightTintColor: colorOfHue(0.17, 0.75),
     lightMoonlight: 0.2,
   }),
   // Two signals at once: rings and spokes make a spiral, and Drift turns it.
@@ -87,7 +84,6 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
     lightRatio: 0.3,
     lightDrift: 0.15,
     lightSoftness: 0.4,
-    lightCrossfire: 0.8,
   }),
 ];
 
