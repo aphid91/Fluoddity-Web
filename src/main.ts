@@ -129,7 +129,7 @@ async function start(): Promise<void> {
 
   const params = new URLSearchParams(window.location.search);
 
-  // `?splash`, `?name` and the five setting parameters. Parsed once, here, and
+  // `?splash`, `?name` and the setting parameters. Parsed once, here, and
   // handed down -- the module is pure so that every case is testable without a
   // browser, and this is the only place that reads a real `location`. See
   // `config/urlOptions.ts` for why the settings are a PROPOSAL rather than
@@ -382,6 +382,19 @@ async function start(): Promise<void> {
         // when the proposal differs from what is live -- so flipping lands on
         // what was asked for, in either direction.
         orchestrator.dispatch({ kind: 'toggleCameraMode' });
+        continue;
+      }
+      if (change.key === 'light') {
+        for (const [field, value] of Object.entries(urlOptions.settings.light ?? {})) {
+          const lightSetting = settingFor(PREFS, field);
+          if (lightSetting === null) continue;
+          orchestrator.dispatch({ kind: 'editSetting', setting: lightSetting, value });
+        }
+        // A toggle, so only from another view: `?camera=light`, or `L` pressed
+        // before the prompt came up, may have turned it on already.
+        if (orchestrator.cameraState.mode !== 'light') {
+          orchestrator.dispatch({ kind: 'toggleLightView' });
+        }
         continue;
       }
       const setting = settingFor(PREFS, change.key);

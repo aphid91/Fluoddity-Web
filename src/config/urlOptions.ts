@@ -30,14 +30,20 @@
  *
  * `?splash` and `?name` take effect unconditionally -- they change what you
  * look at, not how the editor is configured, and neither survives a reload or
- * touches `localStorage`. The five settings DO persist once applied, which is
+ * touches `localStorage`. The settings DO persist once applied, which is
  * what makes them worth asking about. Keeping them in their own record is what
  * lets `main.ts` apply the first two immediately and hold the third until the
  * user has answered.
  */
 
-import { type Preferences } from '../prefs/preferences.ts';
 import { type CameraMode } from '../camera/cameraState.ts';
+import {
+  LIGHT_FIELDS,
+  type LightField,
+  type LightPresetSettings,
+  lightFieldsOf,
+} from '../light/lightPresets.ts';
+import { DEFAULT_PREFERENCES, type Preferences, coerce } from '../prefs/preferences.ts';
 import { PREFS, settingFor } from '../ui/settingsSpec.ts';
 
 /**
@@ -79,6 +85,12 @@ export interface ProposedSettings {
   readonly brightness?: number;
   readonly tonemapSoftness?: number;
   readonly cameraMode?: CameraMode;
+  /**
+   * Light view, with every one of its settings. ONE proposal, because the sliders
+   * only make a look together: the recipient takes all of it or none. Accepting
+   * it also turns Light view on.
+   */
+  readonly light?: LightPresetSettings;
 }
 
 /** Everything a URL asked for, after parsing. */
@@ -116,12 +128,12 @@ type NumericField = (typeof NUMERIC_FIELDS)[number];
  * setting out of the proposal entirely. See the header on why the third is not
  * a clamp.
  */
-function boundedNumber(raw: string | null, field: NumericField): number | null {
+function boundedNumber(raw: string | null, field: NumericField | LightField): number | null {
   if (raw === null || raw.trim() === '') return null;
   const value = Number(raw);
   if (!Number.isFinite(value)) return null;
 
-  // All four are `PREFS` settings; a link cannot propose a project value, which
+  // All of them are `PREFS` settings; a link cannot propose a project value, which
   // is what share links are for.
   const spec = settingFor(PREFS, field);
   if (spec === null) return null;
@@ -133,6 +145,48 @@ function boundedNumber(raw: string | null, field: NumericField): number | null {
     return null;
   }
   return value;
+}
+
+/** Light settings as a link carries them: enough digits for any slider. */
+const linkValue = (value: number): number => Number(value.toFixed(4));
+
+/**
+ * Every Light setting in one parameter: `light=Strength_1_Haze_0.3_...`.
+ *
+ * One rather than thirty because they are offered as one, and with a separator
+ * that `URLSearchParams` leaves alone, to keep the link short. Defaults are
+ * written out too, so that changing one later does not change old links.
+ */
+function lightParam(prefs: Preferences): string {
+  const settings = lightFieldsOf(prefs);
+  return LIGHT_FIELDS.map(
+    (f) => `${f.slice('light'.length)}_${String(linkValue(settings[f]))}`,
+  ).join('_');
+}
+
+/**
+ * Read `light` back, or `null` if nothing in it is usable.
+ *
+ * A setting that is missing or not allowed gets its DEFAULT rather than being
+ * left out, as in a stored preset: the look should not depend on what the
+ * recipient had. Missing is what a setting newer than the link is.
+ */
+function parseLight(raw: string | null): LightPresetSettings | null {
+  if (raw === null) return null;
+  const parts = raw.split('_');
+  const given = new Map<string, string>();
+  for (let i = 0; i + 1 < parts.length; i += 2) given.set(`light${parts[i]!}`, parts[i + 1]!);
+
+  const settings: Record<LightField, number> = lightFieldsOf(DEFAULT_PREFERENCES);
+  let usable = false;
+  for (const field of LIGHT_FIELDS) {
+    const value = boundedNumber(given.get(field) ?? null, field);
+    // `coerce` changes a fraction given for a dropdown, which is not a choice.
+    if (value === null || coerce(field, value) !== value) continue;
+    settings[field] = value;
+    usable = true;
+  }
+  return usable ? settings : null;
 }
 
 /**
@@ -205,6 +259,8 @@ export interface LinkSettings {
   readonly brightness: boolean;
   readonly tonemapSoftness: boolean;
   readonly trailMap: boolean;
+  /** Not only "match": the link opens in Light view whatever the sender is in. */
+  readonly light: boolean;
   // --- unprompted: these just happen ---
   readonly splash: SplashVariant | null;
   /** Empty for the `Shared-<current>` default. */
@@ -218,6 +274,7 @@ export const DEFAULT_LINK_SETTINGS: LinkSettings = Object.freeze({
   brightness: false,
   tonemapSoftness: false,
   trailMap: false,
+  light: false,
   splash: null,
   projectName: '',
 });
@@ -261,7 +318,7 @@ export function buildLinkQuery(
 
   // Every parameter this function owns is cleared first, so a box the user has
   // just UNTICKED leaves no trace of a previous copy behind.
-  for (const key of [...NUMERIC_FIELDS, 'trailmap', 'splash', 'name']) {
+  for (const key of [...NUMERIC_FIELDS, 'trailmap', 'light', 'splash', 'name']) {
     params.delete(key);
   }
 
@@ -279,6 +336,8 @@ export function buildLinkQuery(
   if (settings.trailMap) {
     params.set('trailmap', source.cameraMode === 'trail' ? '1' : '0');
   }
+
+  if (settings.light) params.set('light', lightParam(source.prefs));
 
   if (settings.splash !== null) params.set('splash', settings.splash);
 
@@ -371,14 +430,22 @@ export function parseUrlOptions(search: string): UrlOptions {
   const trailMap = booleanParam(params.get('trailmap'));
   if (trailMap !== null) settings.cameraMode = trailMap ? 'trail' : 'particles';
 
+  // There is one view at a time, so a link asking for Light view is not also
+  // asking about the trail map.
+  const light = parseLight(params.get('light'));
+  if (light !== null) {
+    settings.light = light;
+    delete settings.cameraMode;
+  }
+
   return { splash, name, settings };
 }
 
 /**
  * The proposed value for one of the four numeric settings.
  *
- * `undefined` for `cameraMode`, which is not a number and not a preference --
- * the caller dispatches a camera toggle for that one instead. Narrowing here
+ * `undefined` for `cameraMode` and `light`, which are not one number -- the
+ * caller applies those two itself. Narrowing here
  * rather than at the call site is what keeps `editSetting`'s `value` honestly
  * typed as a number.
  */
@@ -386,7 +453,7 @@ export function numericProposal(
   settings: ProposedSettings,
   key: keyof ProposedSettings,
 ): number | undefined {
-  if (key === 'cameraMode') return undefined;
+  if (key === 'cameraMode' || key === 'light') return undefined;
   return settings[key];
 }
 
@@ -431,6 +498,7 @@ export function loadLinkSettings(
     brightness: bool('brightness'),
     tonemapSoftness: bool('tonemapSoftness'),
     trailMap: bool('trailMap'),
+    light: bool('light'),
     splash:
       typeof splash === 'string' && (SPLASH_VARIANTS as readonly string[]).includes(splash)
         ? (splash as SplashVariant)
@@ -581,6 +649,21 @@ export function describeChanges(
       // for the same reason.
       from: cameraMode === 'trail' ? 'On' : 'Off',
       to: settings.cameraMode === 'trail' ? 'On' : 'Off',
+    });
+  }
+
+  // One row for all of it, even from Light view with other settings.
+  const { light } = settings;
+  if (
+    light !== undefined &&
+    (cameraMode !== 'light' ||
+      LIGHT_FIELDS.some((f) => light[f] !== undefined && light[f] !== linkValue(current[f])))
+  ) {
+    rows.push({
+      key: 'light',
+      label: 'Radiance Cascades Lighting',
+      from: cameraMode === 'light' ? 'Your Settings' : 'Off',
+      to: 'On, With This Project’s Settings',
     });
   }
 

@@ -51,13 +51,14 @@ export interface LinkSectionHandle extends SectionHandle {
   readonly settings: () => LinkSettings;
 }
 
-/** The four preference rows, with the label each one shows. */
+/** The rows the recipient is asked about, with the label each one shows. */
 const PROMPTED_ROWS = [
   ['worldSize', 'Match World Size'],
   ['canvasAspect', 'Match Canvas Aspect'],
   ['brightness', 'Match Brightness'],
   ['tonemapSoftness', 'Match Tonemap Softness'],
   ['trailMap', 'Match Trail Map View'],
+  ['light', 'Match Lighting Settings'],
 ] as const satisfies readonly (readonly [keyof LinkSettings, string])[];
 
 /** The splash choices, as a dropdown of "none" plus the three documents. */
@@ -94,8 +95,12 @@ export function buildLinkSection(
     ctx.tooltip.attach(blade.element as HTMLElement, {
       title: label,
       body:
-        `Include your current ${label.replace('Match ', '').toLowerCase()} in ` +
-        `the link. The recipient is asked before it is applied.`,
+        key === 'light'
+          ? 'Open the link with Radiance Cascades on and all of your current ' +
+            'Light settings, whichever view you are in now. The recipient is ' +
+            'asked before they are applied. Replaces Match Trail Map View.'
+          : `Include your current ${label.replace('Match ', '').toLowerCase()} in ` +
+            `the link. The recipient is asked before it is applied.`,
     });
     blade.on('change', (ev) => {
       if (ctx.isRefreshing()) return;

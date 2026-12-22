@@ -30,6 +30,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { lightFieldsOf } from '../light/lightPresets.ts';
 import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
 import {
   DEFAULT_LINK_SETTINGS,
@@ -364,4 +365,51 @@ test('a whole link parses end to end', () => {
   assert.equal(settings.cameraMode, 'trail');
   // `?preset` is not this module's business and must pass through untouched.
   assert.equal('preset' in settings, false);
+});
+
+// -- light ------------------------------------------------------------------
+
+const LIT_PREFS = Object.freeze({
+  ...DEFAULT_PREFERENCES,
+  lightHaze: 1.2,
+  lightSignal: 9,
+  lightSensitivity: -1,
+  lightDrift: 0.15000000000000002,
+});
+const LIGHT_LINK = buildLinkQuery(
+  { ...DEFAULT_LINK_SETTINGS, light: true, trailMap: true },
+  { ...SOURCE, prefs: LIT_PREFS },
+);
+
+test('a link carries every Light setting there is', () => {
+  const { settings } = parseUrlOptions(LIGHT_LINK);
+  assert.deepEqual(settings.light, { ...lightFieldsOf(LIT_PREFS), lightDrift: 0.15 });
+  // One view at a time: the trail map row would contradict this one.
+  assert.equal(settings.cameraMode, undefined);
+  // Nothing in it needs escaping, which would triple its separators.
+  assert.doesNotMatch(LIGHT_LINK, /%/);
+});
+
+test('unticking lighting takes it out of an existing query', () => {
+  assert.equal(
+    new URLSearchParams(buildLinkQuery(DEFAULT_LINK_SETTINGS, SOURCE, LIGHT_LINK)).has('light'),
+    false,
+  );
+});
+
+test('Light settings a link may not have become the default', () => {
+  const { light } = parseUrlOptions('?light=Haze_1.2_Shadows_99_Signal_1.5_Tint_abc_Nope_1').settings;
+  assert.deepEqual(light, { ...lightFieldsOf(DEFAULT_PREFERENCES), lightHaze: 1.2 });
+  for (const bad of ['', '1', 'Nope_1', 'Haze', 'Haze_99']) {
+    assert.equal(parseUrlOptions(`?light=${bad}`).settings.light, undefined, bad);
+  }
+});
+
+test('lighting is one row, unless it is already on and the same', () => {
+  const { settings } = parseUrlOptions(LIGHT_LINK);
+  const from = (prefs: typeof DEFAULT_PREFERENCES, mode: 'particles' | 'light') =>
+    describeChanges(settings, prefs, mode).map((r) => [r.key, r.from]);
+  assert.deepEqual(from(LIT_PREFS, 'particles'), [['light', 'Off']]);
+  assert.deepEqual(from(DEFAULT_PREFERENCES, 'light'), [['light', 'Your Settings']]);
+  assert.deepEqual(from(LIT_PREFS, 'light'), []);
 });

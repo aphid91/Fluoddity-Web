@@ -1645,6 +1645,13 @@ shared by the studio and Sand and untouched by restoring defaults. The built-in
 ones leave Light Quality alone, since it is about the machine. The dropdown works
 out its name from the settings, so nothing has to remember which preset is on.
 
+### In a link
+
+Match Lighting Settings, in Project Link Settings, puts every `light*` preference
+in one `light` parameter (`config/urlOptions.ts`). The recipient is offered it as
+one row, and accepting it adopts the settings and turns Light view on. Unlike a
+built-in preset it includes Light Quality.
+
 ### Where the controls are
 
 In the studio they are on screen only in Light view, which the Enable Radiance
