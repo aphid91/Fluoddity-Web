@@ -512,7 +512,9 @@ export class Camera {
     // The exception to "unconditionally" above: preparing LIGHT is what builds
     // it. What it carries between frames is only eased towards, so anything left
     // over from the last visit is gone within a few.
-    this.lit = this.state.mode === 'light' && this.light.prepare(frame, this.state);
+    // A reset is the one past it must not ease from, whichever mode is showing.
+    if (frame.light?.fresh === true) this.light.forget();
+    this.lit = this.state.mode === 'light' && this.light.prepare(frame, this.state, samples);
   }
 
   /**

@@ -17,7 +17,8 @@ const SIGNAL_SATURATION: f32 = 0.8;
 // Offsets and what each lane means in physical units: lightUniforms.ts.
 struct LightUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: reserved
+    // xy: pan   z: zoom   w: how much of a new solve's population the ranks take up
+    camera     : vec4f,
     grid       : vec4i,   // xy: light grid size   z: entity count   w: color mode
     // x: haze, extinction per world unit   y: a particle's shadow, in widths of
     // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
@@ -39,8 +40,8 @@ struct LightUniforms {
     // x: how far every particle's colour is pulled to one tint   y: its hue
     // z: its saturation   w: glow of walls
     tint       : vec4f,
-    // x: how much of a new frame's scene is taken up   y: crossfire's exponent
-    // z: how much of a new frame's light is remembered, for Light Received
+    // x: how much of a new solve's scene is taken up   y: crossfire's exponent
+    // z: how much of a new solve's light is remembered, for Light Received
     // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms

@@ -36,6 +36,7 @@ import {
   saveRecordingSettings,
   withDuration,
   withHeight,
+  withLightPerSample,
   withMotionBlurSamples,
   withPhysicsSteps,
   withQuality,
@@ -391,12 +392,15 @@ test('settings survive a round trip unchanged', () => {
   // left it. Every field is moved off its default so a load that silently
   // returned the defaults could not pass.
   const storage = fakeStorage();
-  const chosen = withQuality(
-    withDuration(
-      withMotionBlurSamples(withPhysicsSteps(DEFAULT_RECORDING_SETTINGS, 240), 37),
-      42,
+  const chosen = withLightPerSample(
+    withQuality(
+      withDuration(
+        withMotionBlurSamples(withPhysicsSteps(DEFAULT_RECORDING_SETTINGS, 240), 37),
+        42,
+      ),
+      'very-high',
     ),
-    'very-high',
+    true,
   );
   saveRecordingSettings(chosen, storage);
   assert.deepEqual(loadRecordingSettings(storage), chosen);

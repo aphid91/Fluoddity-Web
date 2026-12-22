@@ -877,6 +877,10 @@ export class Orchestrator implements CommandBus {
         wraps: this.system.wraps,
         field: this.strafeField.view(),
         running: !this.paused,
+        perSample: this.recorder?.settings.lightPerSample ?? false,
+        // The step that carries a reset out is about to run. A paused frame
+        // still shows the old world, so it is left for the one that resumes.
+        fresh: this.system.frameCount === 0 && (!this.paused || settling),
       },
     };
 

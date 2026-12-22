@@ -29,7 +29,7 @@
 @group(0) @binding(10) var threads_out : texture_storage_2d<rgba16float, write>;
 // The painted field: walls in rg, trails in ba.
 @group(0) @binding(11) var field_texture : texture_2d<f32>;
-// What `finish` wrote last frame, for the signals that are about surroundings.
+// What `finish` wrote last solve, for the signals that are about surroundings.
 @group(0) @binding(12) var light_texture : texture_2d<f32>;
 @group(0) @binding(13) var threads_texture : texture_2d<f32>;
 @group(0) @binding(14) var<storage, read_write> ranks : array<f32, RANK_WORDS>;
@@ -125,7 +125,7 @@ fn measure() {
     for (var k = 0; k < 2; k++) {
         // Nor is Light Received, which lags already (see `memory`): two delays in
         // one loop, and the whole population pulses together.
-        let ease = select(1.0, 0.04, before == surveyed && signal_of(k) != SIGNAL_LIGHT);
+        let ease = select(1.0, u.camera.w, before == surveyed && signal_of(k) != SIGNAL_LIGHT);
         var counts : array<f32, SIGNAL_BINS>;
         var total = 0.0;
         for (var i = 0; i < SIGNAL_BINS; i++) {
@@ -146,7 +146,7 @@ fn measure() {
     if (count == 0u) { return; }
     let mean = bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN]));
     // Exactly zero is a buffer nobody has written yet.
-    let eased = mix(mean, sum / f32(count), select(0.04, 1.0, mean == 0.0));
+    let eased = mix(mean, sum / f32(count), select(u.camera.w, 1.0, mean == 0.0));
     atomicStore(&stats[STAT_TRAIL_MEAN], bitcast<u32>(eased));
 }
 
@@ -179,9 +179,11 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 
     // Eased, by default over a couple of frames: signals are noisy, and a particle
     // on the edge of a band blinks, which one sprite hides and the air it lights
-    // does not. Eased over many, it is Afterglow.
+    // does not. Eased over many, it is Afterglow. A scene with no extinction, not
+    // even haze, is one with no past: new, or cleared because the world was reset.
+    let taken = select(u.finish.x, 1.0, scene[i].w == 0.0);
     let before = vec4f(scene[i].xyz * scene[i].w, scene[i].w);
-    let eased = mix(before, now, u.finish.x);
+    let eased = mix(before, now, taken);
     scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
 
     // Which way the pixel faces is the average heading of its light, so lamps going
@@ -193,7 +195,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
         let headings = vec2f(f32(atomicExchange(&deposits[at + 4], 0)),
                              f32(atomicExchange(&deposits[at + 5], 0))) / DEPOSIT_SCALE;
         let last = vectors[i].zw * length(vectors[i].zw) / (full * abs(full));
-        let heading = mix(last * before.x, headings * shadow, u.finish.x) / max(eased.x, 1e-9);
+        let heading = mix(last * before.x, headings * shadow, taken) / max(eased.x, 1e-9);
         // Its length is how far they agree. In most crowds that is about a third,
         // which would leave hardly a beam: the root makes more of it.
         let agreement = min(length(heading), 1.0);

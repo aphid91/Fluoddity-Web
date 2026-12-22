@@ -1545,7 +1545,7 @@ Camera draws PARTICLES.
 | `lightView.ts`, `lightView.wgsl` | The class the Camera calls, and the drawing |
 | `lightPresets.ts`, `ui/lightPresetControl.ts` | Named sets of every Light setting, and the dropdown both apps use |
 
-Once per DISPLAYED frame (not per motion-blur sample): splat particles onto a
+Once per DISPLAYED frame (not per motion-blur sample, unless a recording asks): splat particles onto a
 grid over the **world**, solve, write two textures. Then per sample: a fullscreen
 pass of lit air, and the sprites, each lit by the light at its own position. The
 grid covers the world rather than the screen, so panning and zooming change
@@ -1592,7 +1592,9 @@ nothing about the light, and the sprites are sharp however coarse it is.
   measured average.
 - **Afterglow** is how slowly the grid's scene follows the particles. Lamps and
   shadows are eased together, over a couple of frames by default, which also hides
-  the blinking of particles on the edge of a band.
+  the blinking of particles on the edge of a band. A reset drops it (`forget`), and
+  the first solve afterwards is taken up whole. The ranks and the average trail are
+  kept: they are a scale to read signals on, not light.
 - **Crossfire** draws the light that passes *through* each point on its way
   between two lamps, favouring lamps of similar hue.
 
@@ -1629,6 +1631,11 @@ and 3.2 ms at 512², and an Intel integrated GPU takes 15-19 ms at 256². Auto
 times a few solves when the view is first opened and picks 512², 256² or 128².
 Memory is 30 MB at 256² and four times that per step. Crossfire at zero uses a
 variant that skips its share, about a quarter of the solve.
+
+The light is solved once per displayed frame, whatever Motion Blur is. **Light
+Every Sample**, in the Recording Controls, solves it for each blur sample instead.
+The per-frame rates (Afterglow, the ranks, `memory`) are then spread over the
+frame's solves by `perSolve`, so they last as long in the video either way.
 
 ### Presets
 

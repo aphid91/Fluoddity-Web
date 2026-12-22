@@ -208,6 +208,18 @@ const FULL_BEAM = 0.7;
 /** How much of each frame's light goes into the slow average: about a second's. */
 const MEMORY = 0.03;
 
+/** How much of each frame's population goes into the ranks and the average trail. */
+const POPULATION = 0.04;
+
+/**
+ * A fraction taken up per displayed frame, as the fraction for each of `solves`
+ * equal steps that add up to it. So lighting every motion-blur sample leaves
+ * Afterglow, and the other averages, lasting as long as they did.
+ */
+export function perSolve(perFrame: number, solves: number): number {
+  return 1 - (1 - perFrame) ** (1 / solves);
+}
+
 export interface LightUniformInputs {
   readonly view: CameraView;
   readonly grid: LightGrid;
@@ -221,15 +233,18 @@ export interface LightUniformInputs {
   readonly drifted: number;
   /** Whether time is passing: see `LightFrame.running`. */
   readonly running: boolean;
+  /** How many times the light is solved in this displayed frame. */
+  readonly solves: number;
 }
 
 export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
-  const { view, grid, settings } = inputs;
+  const { view, grid, settings, solves } = inputs;
   const buffer = new ArrayBuffer(LIGHT_UNIFORM_SIZE);
   const f32 = new Float32Array(buffer);
   const i32 = new Int32Array(buffer);
 
   writeView(f32, view);
+  f32[7] = perSolve(POPULATION, solves);
   i32.set([grid.width, grid.height, inputs.entityCount, inputs.colorMode], 8);
   f32.set(
     [
@@ -273,9 +288,9 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   f32.set([settings.tint, settings.tintHue, settings.tintSaturation, settings.wallGlow], 36);
   f32.set(
     [
-      1 - settings.afterglow,
+      perSolve(1 - settings.afterglow, solves),
       settings.threadContrast,
-      inputs.running ? MEMORY : 0,
+      inputs.running ? perSolve(MEMORY, solves) : 0,
       FULL_BEAM * settings.headlights,
     ],
     40,

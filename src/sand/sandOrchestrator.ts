@@ -968,9 +968,11 @@ export class SandOrchestrator {
     }
     this.pendingWorldOp = null;
 
+    let restoredNow = false;
     if (this.restorePending) {
       this.restorePending = false;
       if (this.initial.restore(encoder)) {
+        restoredNow = true;
         this.system.setFrameCount(RESTORE_FRAME);
         // The pool has been rewritten by the clear-then-paste: every live slot
         // returned, then a fresh one taken per restored particle. The head
@@ -1213,7 +1215,7 @@ export class SandOrchestrator {
     // LAST, so the head it copies includes this frame's spawns and erases.
     this.system.recordFreeListRead(encoder);
 
-    this.renderInto(encoder, prefs, target, input.cursor);
+    this.renderInto(encoder, prefs, target, input.cursor, restoredNow);
     this.device.queue.submit([encoder.finish()]);
 
     // AFTER the submit: mapAsync on a copy that has not been submitted never
@@ -1692,6 +1694,7 @@ export class SandOrchestrator {
     prefs: Preferences,
     target: GPUTextureView,
     cursor: Vec2 | null,
+    restored: boolean,
   ): void {
     const windowSize = this.targets.size;
     if (windowSize === null) return;
@@ -1737,6 +1740,8 @@ export class SandOrchestrator {
         wraps: this.system.wraps,
         field: this.field.view(),
         running: !this._paused,
+        perSample: false,
+        fresh: restored,
       },
     };
     this.camera.beginFrame(frame, 1);

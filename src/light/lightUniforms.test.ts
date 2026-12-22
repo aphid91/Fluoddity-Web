@@ -10,6 +10,7 @@ import {
   lightSettingsDiffer,
   lightSettingsFrom,
   packLightUniforms,
+  perSolve,
 } from './lightUniforms.ts';
 
 const INPUTS: LightUniformInputs = {
@@ -25,6 +26,7 @@ const INPUTS: LightUniformInputs = {
   settings: lightSettingsFrom(DEFAULT_PREFERENCES),
   drifted: 0,
   running: true,
+  solves: 1,
 };
 const close = (a: number | undefined, b: number): void =>
   assert.ok(a !== undefined && Math.abs(a - b) < 1e-5 * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
@@ -81,6 +83,19 @@ test('nothing is remembered while paused', () => {
     new Float32Array(packLightUniforms({ ...INPUTS, running }))[42]!;
   assert.ok(rate(true) > 0);
   assert.equal(rate(false), 0);
+});
+
+test('solving more often leaves the averages lasting as long', () => {
+  const settings = { ...INPUTS.settings, afterglow: 0.8 };
+  const lanes = (solves: number): Float32Array =>
+    new Float32Array(packLightUniforms({ ...INPUTS, settings, solves }));
+  for (const lane of [7, 40, 42]) {
+    const kept = 1 - lanes(1)[lane]!;
+    assert.ok(kept > 0 && kept < 1);
+    close((1 - lanes(60)[lane]!) ** 60, kept);
+  }
+  // No afterglow is none, however often: every solve starts afresh.
+  assert.equal(perSolve(1, 60), 1);
 });
 
 test('a selected cohort pins moonlight', () => {

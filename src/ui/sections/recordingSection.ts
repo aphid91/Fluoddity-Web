@@ -50,6 +50,7 @@ import {
   saveRecordingSettings,
   withDuration,
   withHeight,
+  withLightPerSample,
   withMotionBlurSamples,
   withPhysicsSteps,
   withPhysicsStepsRaw,
@@ -96,7 +97,7 @@ export function buildRecordingSection(
   // Read on every build, and this section is rebuilt whenever a tier checkbox or
   // Export Video is toggled. That is harmless rather than wasteful: the value in
   // storage is the value this section last wrote, so a rebuild reloads its own
-  // state and the read is one `JSON.parse` of a five-field record.
+  // state and the read is one `JSON.parse` of a small record.
   let settings = loadRecordingSettings();
 
   /**
@@ -109,7 +110,7 @@ export function buildRecordingSection(
    *
    * **UNCONDITIONAL, AND CHEAP ENOUGH TO BE.** Tweakpane fires `change`
    * throughout a slider drag, so this runs perhaps a hundred times across a
-   * gesture. Each is a `JSON.stringify` of five fields into `localStorage`,
+   * gesture. Each is a `JSON.stringify` of a few fields into `localStorage`,
    * which is a synchronous write of ~120 bytes -- immaterial beside the DOM work
    * the same event already does. Debouncing it would buy nothing measurable and
    * would add a timer that could lose the last edit if the tab closed inside its
@@ -360,8 +361,26 @@ export function buildRecordingSection(
     // slot it occupied. Re-anchoring on the element after it is added is what
     // keeps the control order stable as the ceiling moves.
     const el = blade.element as HTMLElement;
-    el.parentElement?.insertBefore(el, summary);
+    el.parentElement?.insertBefore(el, lightBlade.element as HTMLElement);
   }
+
+  // --- light per blur sample -----------------------------------------------
+  // Shown whatever the view, since the view can change after this is set.
+  const lightProxy = { value: settings.lightPerSample };
+  const lightBlade = folder.addBinding(lightProxy, 'value', { label: 'Light Every Sample' });
+  (lightBlade.element as HTMLElement).dataset['setting'] = 'recording.lightPerSample';
+  ctx.tooltip.attach(lightBlade.element as HTMLElement, {
+    title: 'Light Every Sample',
+    body:
+      '(Light View, expensive) Recalculates the light for every blur sample ' +
+      'instead of once per frame of video. Afterglow lasts just as long either ' +
+      'way, so turn it down to see the effect of this alone',
+  });
+  lightBlade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    settings = withLightPerSample(settings, ev.value);
+    persist();
+  });
 
   // --- the summary line, the button, and the progress readout --------------
   // Plain DOM rather than a Tweakpane monitor: this is a sentence that changes,
@@ -373,8 +392,8 @@ export function buildRecordingSection(
 
   // **INTO THE BLADE CONTAINER, NOT `folder.element`.** This is the bug that
   // made the recording controls spill out of their tab and appear at the bottom
-  // of the Preferences panel, taking the blur slider with them (it anchors on
-  // `summary`).
+  // of the Preferences panel, taking the blur slider with them (it was anchored
+  // on `summary`).
   //
   // A Tweakpane folder's `element` is the OUTER wrapper -- title button plus a
   // separate contents div -- so appending to it puts the node as a SIBLING of
@@ -504,7 +523,7 @@ export function buildRecordingSection(
   });
 
   // Built AFTER the settings blades so it renders below them, and rebuilt into
-  // its slot by `rebuildSamples` -- which is why `summary` is the anchor.
+  // its slot by `rebuildSamples` -- which is why the checkbox below it is the anchor.
   rebuildSamples();
 
   return {

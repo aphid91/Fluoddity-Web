@@ -188,6 +188,11 @@ export interface RecordingSettings {
    * `rescaleSamples`.
    */
   readonly motionBlurSamples: number;
+  /**
+   * Whether Light view solves its light for every blur sample rather than once
+   * per recorded frame. Means nothing in the other views.
+   */
+  readonly lightPerSample: boolean;
 }
 
 /**
@@ -212,6 +217,8 @@ export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = Object.freeze({
   quality: DEFAULT_QUALITY,
   physicsSteps: 60,
   motionBlurSamples: 60,
+  // Off: it multiplies the cost of the light by the sample count.
+  lightPerSample: false,
 });
 
 /** Total VIDEO frames the export will produce. */
@@ -408,6 +415,14 @@ export function withMotionBlurSamples(
     ...settings,
     motionBlurSamples: clampInt(samples, 1, settings.physicsSteps),
   };
+}
+
+/** Set whether Light view is lit afresh for every blur sample. */
+export function withLightPerSample(
+  settings: RecordingSettings,
+  lightPerSample: boolean,
+): RecordingSettings {
+  return { ...settings, lightPerSample };
 }
 
 /**
@@ -657,6 +672,7 @@ export function loadRecordingSettings(
     quality,
     physicsSteps,
     motionBlurSamples,
+    lightPerSample: stored['lightPerSample'] === true,
   });
 }
 

@@ -1,8 +1,8 @@
 /**
  * Light view: the particles as lamps, matter and shadow, lit by each other.
  *
- * Owned by the Camera, as the third way it can draw the world. Once per
- * displayed frame the particles are poured onto a grid over the world, the light
+ * Owned by the Camera, as the third way it can draw the world. Usually once per
+ * displayed frame, the particles are poured onto a grid over the world, the light
  * between every pair of its pixels is solved (`lightSolver.ts`), and the result
  * is kept as two textures; every motion-blur sample then draws lit air and lit
  * particles from those. docs/ARCHITECTURE.md, "Light view", has the whole story.
@@ -13,11 +13,12 @@
  * sessions never open this view. So the first `prepare` starts compiling and
  * reports "not yet"; the Camera draws particles until it reports otherwise.
  *
- * ## One solve per displayed frame, not per sample
+ * ## One solve per displayed frame, unless asked
  *
  * Motion blur renders several moments and averages them. The light moves too
- * little between those moments to be worth solving for each; the sprites, drawn
- * per sample, are what the eye follows.
+ * little between those moments to be worth solving for each while someone waits;
+ * the sprites, drawn per sample, are what the eye follows. A recording can ask
+ * for one solve per sample all the same: see `LightFrame.perSample`.
  */
 
 import { HDR_FORMAT } from '../app/renderTargets.ts';
@@ -47,6 +48,13 @@ export interface LightFrame {
   readonly field: GPUTextureView;
   /** Whether time is passing. Drift stands still when it is not. */
   readonly running: boolean;
+  /** Solve the light for every motion-blur sample, not just the frame's first. */
+  readonly perSample: boolean;
+  /**
+   * Whether the world has started over in this frame, before anything is drawn.
+   * Light from before it did would be light from a world that no longer exists.
+   */
+  readonly fresh: boolean;
 }
 
 interface Pipelines {
@@ -124,6 +132,8 @@ export class LightView {
   private sized: Sized | null = null;
   private bound: Bound | null = null;
   private solved = false;
+  /** Whether the next solve has to start without a past: see `forget`. */
+  private forgetting = false;
   /** Summed rather than worked out from a time, so changing Drift never jumps. */
   private drifted = 0;
   private destroyed = false;
@@ -155,11 +165,27 @@ export class LightView {
   }
 
   /**
+   * Drop the light of the past before the next solve, whenever that comes: the
+   * view may be closed when the world is reset, and opened later.
+   *
+   * The ranks and the average trail stay. They hold no light, only the scale
+   * signals are read on, and a population one step old is a poor one to set that
+   * by: its brains have hardly spoken, and it has laid no trails.
+   */
+  forget(): void {
+    this.forgetting = true;
+  }
+
+  /**
    * Get ready to draw this frame, before its encoder opens. False when it cannot
    * -- still compiling, or a shader failed -- and the caller should draw
-   * something else.
+   * something else. `samples` is how many times `render` will be called.
    */
-  prepare(frame: CameraFrame, view: { pan: readonly [number, number]; zoom: number }): boolean {
+  prepare(
+    frame: CameraFrame,
+    view: { pan: readonly [number, number]; zoom: number },
+    samples: number,
+  ): boolean {
     this.solved = false;
     const light = frame.light;
     if (light === undefined) return false;
@@ -188,6 +214,7 @@ export class LightView {
         settings: light.settings,
         drifted: this.drifted,
         running: light.running,
+        solves: light.perSample ? samples : 1,
       }),
     );
     return true;
@@ -200,7 +227,11 @@ export class LightView {
     const { sized } = bound;
     const groups = this.canvasGroups(pipelines, bound, frame.canvas);
 
-    if (!this.solved) {
+    if (this.forgetting) {
+      this.clearPast(encoder, sized);
+      this.forgetting = false;
+    }
+    if (!this.solved || frame.light.perSample) {
       this.solve(encoder, pipelines, sized, groups, frame.entityCount, frame.light);
       this.solved = true;
     }
@@ -224,6 +255,23 @@ export class LightView {
     pass.setBindGroup(0, groups.sprites);
     pass.draw(4, frame.entityCount);
     pass.end();
+  }
+
+  /** Everything a solve reads that an earlier one wrote. `resolve` knows zeros. */
+  private clearPast(encoder: GPUCommandEncoder, sized: Sized): void {
+    encoder.clearBuffer(sized.solver.scene);
+    encoder.clearBuffer(sized.memory);
+    encoder
+      .beginRenderPass({
+        label: 'light-forget',
+        colorAttachments: sized.views.map((view) => ({
+          view,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: 'clear' as const,
+          storeOp: 'store' as const,
+        })),
+      })
+      .end();
   }
 
   private solve(
@@ -372,14 +420,18 @@ export class LightView {
     const memory = device.createBuffer({
       label: 'light-memory',
       size: grid.width * grid.height * 4,
-      usage: GPUBufferUsage.STORAGE,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     const texture = (label: string): GPUTexture =>
       device.createTexture({
         label,
         size: [grid.width, grid.height],
         format: 'rgba16float',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+        usage:
+          GPUTextureUsage.STORAGE_BINDING |
+          GPUTextureUsage.TEXTURE_BINDING |
+          // Only so that `clearPast` can clear it.
+          GPUTextureUsage.RENDER_ATTACHMENT,
       });
     const textures = [texture('light'), texture('light-threads')] as const;
     const views = [textures[0].createView(), textures[1].createView()] as const;
@@ -426,7 +478,7 @@ export class LightView {
     const uniforms = { buffer: this.uniforms };
     const stats = { buffer: this.stats };
     const ranks = { buffer: this.ranks };
-    // Last frame's light, for the signals that are about a particle's surroundings.
+    // The last solve's light, for the signals that are about a particle's surroundings.
     const around = { 6: canvas, 7: this.sampler, 12: sized.views[0], 13: sized.views[1] };
     const groups: CanvasGroups = {
       survey: this.group('light-survey', pipelines.survey, {
