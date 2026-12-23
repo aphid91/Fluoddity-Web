@@ -35,7 +35,8 @@
 // THE STRUCT ONLY -- its operations name the binding below, so they follow it.
 #include "freeList.wgsl"
 
-@group(0) @binding(0) var<storage, read_write> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read_write> entities : array<vec4f>;
+#include "entityStore.wgsl"
 @group(0) @binding(1) var<storage, read_write> freelist : FreeList;
 
 #include "freeListOps.wgsl"
@@ -134,7 +135,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Born at rest. A spawn velocity would be an arbitrary choice the brush has
     // no basis for, and the physics gives them motion on the very next step --
     // the sensors read the canvas regardless of how fast the particle is moving.
-    entities[index] = make_entity_reset(pos, vec2f(0.0), size, spawn_config());
+    store_entity(index, make_entity_reset(pos, vec2f(0.0), size, spawn_config()));
 
     // RECORD HOW FAR UP THE BUFFER THIS WENT -- see the binding's note.
     //

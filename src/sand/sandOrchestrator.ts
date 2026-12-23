@@ -845,7 +845,11 @@ export class SandOrchestrator {
     // The field takes its SHAPE from the canvas, so a reshape rebuilds it too.
     const replacementField = await StrafeFieldClass.create(this.device, canvasSize);
     replacementField.setWrap(false);
-    replacement.setStrafeField(replacementField.view(), replacementField.size);
+    replacement.setStrafeField(
+      replacementField.view(),
+      replacementField.size,
+      replacementField.painted,
+    );
     // The same texture as before -- a rebind, not a replacement. See `webcam`.
     if (this.webcam !== null) replacement.setCameraField(this.webcam.fieldView);
     replacement.applyProject(
@@ -1630,7 +1634,7 @@ export class SandOrchestrator {
     // Empty, then filled by the migration -- `resetLifetimes` is what makes the
     // untouched tail read as dead rather than as live config-0 particles.
     replacement.resetLifetimes();
-    replacement.setStrafeField(this.field.view(), this.field.size);
+    replacement.setStrafeField(this.field.view(), this.field.size, this.field.painted);
     if (this.webcam !== null) replacement.setCameraField(this.webcam.fieldView);
     replacement.applyProject(
       this.palette.configsForUpload(fallbackConfig),

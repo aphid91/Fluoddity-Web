@@ -21,6 +21,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -261,15 +262,12 @@ test('the deposit, the drain and the sensors agree on which pixel is which', () 
   assert.match(entity, /\(pixel\.y\s*\*\s*u32\(res\.x\)\s*\+\s*pixel\.x\)\s*\*\s*2u/,
     'the deposit must index the accumulator row-major, two i32s per pixel');
 
-  // THE DRAIN reads its own fragment's pixel by the same row-major index, and
-  // does so before the frame-0 early out, or a reset would leave it full.
+  // THE DRAIN reads its own fragment's pixel by the same row-major index.
   const canvas = stripComments(expand('canvas.wgsl'));
-  assert.match(canvas, /take_splat\(vec2u\(in\.clip\.xy\)\)/,
+  assert.match(canvas, /read_splat\(vec2u\(in\.clip\.xy\)\)/,
     'the canvas pass must drain its fragment\'s own pixel');
   assert.match(canvas, /\(pixel\.y\s*\*\s*textureDimensions\(canvas_texture,\s*0\)\.x\s*\+\s*pixel\.x\)\s*\*\s*2u/,
     'the drain must index the accumulator as the deposit does');
-  assert.ok(canvas.indexOf('take_splat(vec2u') < canvas.indexOf('frame_count() == 0'),
-    'the drain must run before the frame-0 early out');
 
   // THE CANVAS PASS rasterizes a fullscreen quad that reads back the texel it
   // writes, so its v must flip (WebGPU's framebuffer origin is top-left).
@@ -278,6 +276,39 @@ test('the deposit, the drain and the sensors agree on which pixel is which', () 
     /0\.5\s*-\s*p\.y\s*\*\s*0\.5/,
     'canvas.wgsl fullscreen quad must flip v so each fragment reads its own texel',
   );
+});
+
+test('the canvas pass only reads the accumulator; the host clears it', () => {
+  // THE BIG-WORLD PERFORMANCE INVARIANT. Zeroing each pair in the fragment that
+  // read it was correct and, once the simulation outgrew the GPU's cache, cost
+  // 10-20x as much as the rest of this pass. See the binding in canvas.wgsl.
+  assert.match(stripComments(expand('canvas.wgsl')), /var<storage,\s*read>\s*splat\s*:/,
+    'canvas.wgsl must bind the accumulator read-only');
+  // And someone must still empty it, or every deposit is re-added forever.
+  const host = readFileSync(new URL('../particleSystem.ts', import.meta.url), 'utf8');
+  assert.match(host, /encoder\.clearBuffer\(this\.splatBuffer\)/,
+    'particleSystem.ts must clear the accumulator after the canvas pass');
+});
+
+test('the physics skips the half of a particle it does not need', () => {
+  // The studio must not read `misc` per step, and nobody may write it on a
+  // sub-step that is not looked at. Either one quietly puts the whole buffer
+  // back through the cache, with the same picture on screen.
+  const src = stripComments(expand('entityUpdate.wgsl'));
+  const main = src.slice(src.indexOf('fn main('));
+  assert.match(main, /let\s+e\s*=\s*load_for_step\(index\)/);
+  assert.ok(!main.includes('load_entity('), 'main must load through load_for_step');
+  assert.match(src, /if\s*\(!CONFIG_PER_COHORT\s*\|\|\s*all\(pos_vel\s*==\s*vec4f\(0\.0\)\)\)/);
+  assert.match(main, /if\s*\(store_misc\(\)\)/);
+  // The size it assumes instead must be the one reset() writes.
+  assert.equal(count(src, /reset_size\(\)/g), 3, 'one definition, one writer, one reader');
+});
+
+test('an unpainted field layer is never sampled', () => {
+  const src = stripComments(expand('entityUpdate.wgsl'));
+  assert.match(src, /if\s*\(walls_painted\(\)\)\s*\{[^}]*get_field\(/);
+  assert.match(src, /if\s*\(trails_painted\(\)\)\s*\{[^}]*get_field\(/);
+  assert.equal(count(src, /get_field\(/g), 3, 'the definition and the two guarded reads');
 });
 
 test('rule.wgsl is the single source of the generate-or-mutate branch', () => {
@@ -382,7 +413,7 @@ test('get_cohort takes the entity count as a parameter', () => {
   // access qualifiers (read_write in entityUpdate, read in entityPick), so a
   // shared function may not name that binding at all.
   //
-  // Reverting this to arrayLength(&entities) COMPILES IN entityUpdate and fails
+  // Reverting this to entity_capacity() COMPILES IN entityUpdate and fails
   // only in entityPick -- i.e. in a browser, not in `npm test`. Hence the
   // assertion here, where it is cheap to see.
   const src = stripComments(expand('rule.wgsl'));
@@ -397,8 +428,8 @@ test('get_cohort takes the entity count as a parameter', () => {
   );
 });
 
-test('every get_cohort call passes arrayLength, not a host-supplied count', () => {
-  // The entity buffer is sized exactly entityCount * 32, so arrayLength and the
+test('every get_cohort call passes entity_capacity, not a host-supplied count', () => {
+  // The entity buffer is sized exactly entityCount * 32, so the capacity and the
   // host's count agree TODAY. Passing the host's number anyway would make the
   // physics and the picker able to divide by different values if that ever
   // changed -- and a cohort mismatch means the picker derives a rule the entity
@@ -414,8 +445,8 @@ test('every get_cohort call passes arrayLength, not a host-supplied count', () =
     for (const call of calls) {
       assert.match(
         call[1]!,
-        /arrayLength\(&entities\)\s*$/,
-        `${name}: get_cohort(${call[1]}) must pass arrayLength(&entities)`,
+        /entity_capacity\(\)\s*$/,
+        `${name}: get_cohort(${call[1]}) must pass entity_capacity()`,
       );
     }
   }
@@ -539,7 +570,7 @@ test('entityPick.wgsl selects its config the same way entityUpdate does', () => 
   assert.match(pick, clamp, 'entityPick.wgsl must select the config identically');
   // And the studio's per-cohort slot, recomputed from the index, identically.
   const perCohort =
-    /i32\(floor\(get_cohort\(index,\s*configs\[0\],\s*arrayLength\(&entities\)\)\)\)/;
+    /i32\(floor\(get_cohort\(index,\s*configs\[0\],\s*entity_capacity\(\)\)\)\)/;
   assert.match(update, perCohort, 'entityUpdate.wgsl changed how it finds a studio slot');
   assert.match(pick, perCohort, 'entityPick.wgsl must find the studio slot identically');
 });
@@ -557,7 +588,7 @@ test('canvas.wgsl takes no sampler as a function parameter', () => {
 
 test('entityPick.wgsl reports the cohort, FLOORED, from the derive pass', () => {
   // The host cannot recompute this. `get_cohort` divides by
-  // arrayLength(&entities), and reproducing that host-side is the same class of
+  // entity_capacity(), and reproducing that host-side is the same class of
   // mistake as reproducing the rule -- so the shader reports it.
   //
   // FLOORED HERE, because floor() is what cohort identity means (rule.wgsl:104)
@@ -638,8 +669,8 @@ test('the reduce pass derives the cohort exactly as derive and entityUpdate do',
 
   assert.match(
     reduce,
-    /floor\(\s*get_cohort\(index,\s*config,\s*arrayLength\(&entities\)\)\s*\)/,
-    'reduce must floor get_cohort, with the entity count from arrayLength',
+    /floor\(\s*get_cohort\(index,\s*config,\s*entity_capacity\(\)\)\s*\)/,
+    'reduce must floor get_cohort, with the entity count from the buffer',
   );
   assert.match(
     reduce,

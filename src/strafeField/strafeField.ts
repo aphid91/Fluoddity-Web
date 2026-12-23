@@ -48,6 +48,12 @@ import strafeDrawSource from './shaders/strafeDraw.wgsl';
  */
 const CLEAR_RADIUS = 4.0;
 
+/** What `snapshot` saves: the texels, and which layers hold paint. */
+export interface FieldSnapshot {
+  readonly texture: GPUTexture;
+  readonly painted: ReadonlySet<FieldLayer>;
+}
+
 export class StrafeField {
   private readonly device: GPUDevice;
 
@@ -114,6 +120,9 @@ export class StrafeField {
    * grows a sampler of its own, the call site is already there.
    */
   private wrap = false;
+
+  /** See `painted`. */
+  private readonly paintedLayers = new Set<FieldLayer>();
 
   private constructor(device: GPUDevice, canvasSize: readonly [number, number]) {
     this.device = device;
@@ -260,6 +269,33 @@ export class StrafeField {
     return this.texture;
   }
 
+  /**
+   * The layers that may hold paint. A layer not in here is all zeros, and the
+   * physics skips sampling it.
+   *
+   * ONE SET FOR THE FIELD'S WHOLE LIFE, so `ParticleSystem` can hold it and see
+   * every later change. "May", because erasing does not remove a layer: only the
+   * GPU knows whether the eraser got all of it, and a wrong guess would switch
+   * off walls that are still there.
+   */
+  get painted(): ReadonlySet<FieldLayer> {
+    return this.paintedLayers;
+  }
+
+  /**
+   * Record a write to `textureObject()` made from outside this class: `layers` is
+   * what the new texels hold, `whole` whether they replaced the entire texture.
+   *
+   * EVERY SUCH WRITE MUST CALL THIS, or walls it put there are drawn on screen
+   * and ignored by the particles.
+   */
+  noteWritten(layers: Iterable<FieldLayer>, whole: boolean): void {
+    // Copied first: `layers` may be a live view of this very set.
+    const written = [...layers];
+    if (whole) this.paintedLayers.clear();
+    for (const layer of written) this.paintedLayers.add(layer);
+  }
+
   /** Follow the world's boundary mode. See the `wrap` field for what this does. */
   setWrap(wrap: boolean): void {
     this.wrap = wrap;
@@ -283,7 +319,7 @@ export class StrafeField {
     prevUv: readonly [number, number],
     brush: BrushParams,
   ): void {
-    this.pass(encoder, uv, prevUv, brush, false);
+    if (this.pass(encoder, uv, prevUv, brush, false)) this.paintedLayers.add(brush.layer);
   }
 
   /**
@@ -311,6 +347,8 @@ export class StrafeField {
    * be ordering-ambiguous against the physics that reads the field in the same
    * frame -- the paint could land before or after, which is the kind of race
    * that shows up as an occasional dropped stroke.
+   *
+   * Returns whether it recorded anything.
    */
   private pass(
     encoder: GPUCommandEncoder,
@@ -318,11 +356,11 @@ export class StrafeField {
     prevUv: readonly [number, number],
     brush: BrushParams,
     erase: boolean,
-  ): void {
+  ): boolean {
     const pipeline = erase
       ? this.erasePipelines[brush.layer]
       : this.drawPipelines[brush.layer];
-    if (pipeline === undefined || this.uniformGroup === null) return;
+    if (pipeline === undefined || this.uniformGroup === null) return false;
 
     this.device.queue.writeBuffer(
       this.uniforms,
@@ -351,6 +389,7 @@ export class StrafeField {
     pass.setBindGroup(0, this.uniformGroup);
     pass.draw(4);
     pass.end();
+    return true;
   }
 
   /**
@@ -382,13 +421,14 @@ export class StrafeField {
     // rather than a corner. The mode and angle are irrelevant on an erase pass --
     // it takes the `erase_mode` branch before it ever reads them.
     const centre: readonly [number, number] = [0.5, 0.5];
-    this.pass(
+    const cleared = this.pass(
       encoder,
       centre,
       centre,
       { drawSize: CLEAR_RADIUS, drawPower: 0.0, mode: 'diverge', layer, drawAngle: 0.0, lineGain: 1.0 },
       true,
     );
+    if (cleared) this.paintedLayers.delete(layer);
   }
 
   /** True when the pipelines compiled. Surfaced for the startup summary. */
@@ -404,8 +444,8 @@ export class StrafeField {
     };
   }
 
-  /** A copy of what is drawn, for `restore`. The caller destroys it. */
-  snapshot(): GPUTexture {
+  /** A copy of what is drawn, for `restore`. The caller destroys its texture. */
+  snapshot(): FieldSnapshot {
     const copy = this.device.createTexture({
       label: 'strafe-field-snapshot',
       size: { width: this.size[0], height: this.size[1] },
@@ -413,12 +453,13 @@ export class StrafeField {
       usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
     });
     this.copy(this.texture, copy);
-    return copy;
+    return { texture: copy, painted: new Set(this.paintedLayers) };
   }
 
   /** Put a snapshot back. */
-  restore(snapshot: GPUTexture): void {
-    this.copy(snapshot, this.texture);
+  restore(snapshot: FieldSnapshot): void {
+    this.copy(snapshot.texture, this.texture);
+    this.noteWritten(snapshot.painted, true);
   }
 
   private copy(from: GPUTexture, to: GPUTexture): void {

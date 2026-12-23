@@ -93,6 +93,29 @@ export const WORLD_DATA_SIZE = WORLD_DATA.size;
 /** Stride between consecutive `Entity` records in the EntityBuffer. */
 export const ENTITY_STRIDE = ENTITY.size;
 
+/**
+ * THE ENTITY BUFFER IS SPLIT: every particle's `pos_vel`, then every particle's
+ * `misc`, rather than whole Entities one after another. See `entityLoad.wgsl`,
+ * which is the GPU's statement of this, for why.
+ *
+ * A stamp's particle block is NOT split -- it is packed Entities, at
+ * `ENTITY_STRIDE`, and so is everything saved to a file.
+ */
+export const ENTITY_HALF_STRIDE = ENTITY_STRIDE / 2;
+
+/** Byte offset of particle `index`'s `misc` in a buffer holding `capacity`. */
+export function entityMiscOffset(index: number, capacity: number): number {
+  return (capacity + index) * ENTITY_HALF_STRIDE;
+}
+
+/**
+ * 32-bit lane of particle `index`'s `config_index` in a buffer holding
+ * `capacity`. Read it as an i32; negative means the particle is dead.
+ */
+export function entityConfigLane(index: number, capacity: number): number {
+  return entityMiscOffset(index, capacity) / 4 + 1;
+}
+
 /** Float32 lanes per ConfigData record. 416 / 4 = 104. */
 export const CONFIG_DATA_FLOATS = CONFIG_DATA.float32Count;
 
@@ -119,6 +142,14 @@ for (const [name, expected] of Object.entries(EXPECTED_SIZES)) {
         `the expected value.`,
     );
   }
+}
+
+// The split entity buffer assumes Entity is exactly two halves, in this order.
+if (
+  memberOf('Entity', 'pos_vel').offset !== 0 ||
+  memberOf('Entity', 'misc').offset !== ENTITY_HALF_STRIDE
+) {
+  throw new Error('Entity is no longer { pos_vel, misc }; the split buffer assumes it is.');
 }
 
 // `Rule.centers` is the one array member in the whole layout. std430's

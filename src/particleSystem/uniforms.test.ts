@@ -20,9 +20,11 @@ import {
   CANVAS_UNIFORM_SIZE,
   ENTITY_UPDATE_UNIFORM_SIZE,
   packCanvasUniforms,
+  NO_CAMERA,
   packEntityUpdateUniforms,
   packPickUniforms,
 } from './uniforms.ts';
+import type { FieldLayer } from '../strafeField/fieldLayer.ts';
 
 const WORLD: WorldConfig = forUpload(
   makeWorldSettings({
@@ -45,6 +47,9 @@ const hex = (b: ArrayBuffer): string => Buffer.from(b).toString('hex');
  */
 const STRENGTHS: FieldStrengths = { walls: 0.03, trails: 2.5 };
 
+const NONE: ReadonlySet<FieldLayer> = new Set();
+const BOTH: ReadonlySet<FieldLayer> = new Set<FieldLayer>(['walls', 'trails']);
+
 test('every uniform struct is 16-byte aligned', () => {
   // WGSL's uniform address space aligns structs to 16. The vec4-only rule makes
   // this automatic, so a failure here means a struct grew a non-vec4 member.
@@ -61,7 +66,7 @@ test('WorldData occupies offset 0 of every struct, byte for byte', () => {
   assert.equal(expected.length / 2, WORLD_DATA_SIZE);
 
   const buffers = [
-    packEntityUpdateUniforms(WORLD, [1024, 1024], [512, 512], 7, null, false, STRENGTHS),
+    packEntityUpdateUniforms(WORLD, [1024, 1024], [512, 512], 7, null, NONE, STRENGTHS),
     packCanvasUniforms(WORLD, 7),
   ];
   for (const buffer of buffers) {
@@ -94,7 +99,7 @@ test('frame 0 is representable, because it is the reset sentinel', () => {
 
 test('the entity-update canvas_res lane carries both resolutions', () => {
   const f32 = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1024, 768], [512, 256], 3, null, false, STRENGTHS),
+    packEntityUpdateUniforms(WORLD, [1024, 768], [512, 256], 3, null, NONE, STRENGTHS),
   );
   const base = WORLD_DATA_SIZE / 4;
   assert.deepEqual([...f32.slice(base, base + 4)], [1024, 768, 512, 256]);
@@ -102,7 +107,7 @@ test('the entity-update canvas_res lane carries both resolutions', () => {
 
 test('a null shove writes zeroes, not stale values', () => {
   const f32 = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1024, 1024], [1, 1], 5, null, false, STRENGTHS),
+    packEntityUpdateUniforms(WORLD, [1024, 1024], [1, 1], 5, null, NONE, STRENGTHS),
   );
   const base = WORLD_DATA_SIZE / 4 + 4;
   assert.deepEqual([...f32.slice(base, base + 4)], [0, 0, 0, 0]);
@@ -111,7 +116,7 @@ test('a null shove writes zeroes, not stale values', () => {
 test('a live shove writes centre, strength and size', () => {
   const shove = { center: [0.25, -0.5] as const, strength: -0.004, size: 0.1 };
   const f32 = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1024, 1024], [1, 1], 5, shove, true, STRENGTHS),
+    packEntityUpdateUniforms(WORLD, [1024, 1024], [1, 1], 5, shove, BOTH, STRENGTHS),
   );
   const base = WORLD_DATA_SIZE / 4 + 4;
   // 0.25 and -0.5 are exact in binary, so these compare exactly.
@@ -124,16 +129,31 @@ test('a live shove writes centre, strength and size', () => {
   assert.equal(f32[base + 3], Math.fround(0.1));
 });
 
-test('strafeFieldActive is an int lane, and false really is 0', () => {
-  const base = WORLD_DATA_SIZE / 4 + 8;
-  const off = new Int32Array(
-    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, false, STRENGTHS),
-  );
-  const on = new Int32Array(
-    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, true, STRENGTHS),
-  );
-  assert.equal(off[base + 1], 0);
-  assert.equal(on[base + 1], 1);
+test('each painted layer has its own bit, and an unpainted field really is 0', () => {
+  // One bit each, because the shader's readers differ: walls cost one fetch per
+  // particle and trails two. A shared flag would sample both for either.
+  const lane = (painted: ReadonlySet<FieldLayer>, strengths = STRENGTHS): number =>
+    new Int32Array(
+      packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, painted, strengths),
+    )[WORLD_DATA_SIZE / 4 + 9]!;
+  assert.equal(lane(NONE), 0);
+  assert.equal(lane(new Set<FieldLayer>(['walls'])), 1);
+  assert.equal(lane(new Set<FieldLayer>(['trails'])), 2);
+  assert.equal(lane(BOTH), 3);
+  // Muted by its slider is as good as unpainted.
+  assert.equal(lane(BOTH, { walls: 0, trails: 1 }), 2);
+  assert.equal(lane(BOTH, { walls: 1, trails: 0 }), 1);
+});
+
+test('store_misc is an int lane that defaults to on', () => {
+  // ON by default, because off leaves the particles' colours a step behind. Only
+  // `runFrame`, which knows nobody will look, may turn it off.
+  const lane = (storeMisc?: boolean): number =>
+    new Int32Array(
+      packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, NONE, STRENGTHS, NO_CAMERA, storeMisc),
+    )[WORLD_DATA_SIZE / 4 + 14]!;
+  assert.equal(lane(), 1);
+  assert.equal(lane(false), 0);
 });
 
 test('the two field strengths ride the flags vec4 as floats, in order', () => {
@@ -143,7 +163,7 @@ test('the two field strengths ride the flags vec4 as floats, in order', () => {
   // pair rather than two positional numbers. This checks the last hop.
   const base = WORLD_DATA_SIZE / 4 + 8;
   const f32 = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, true, {
+    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, BOTH, {
       walls: 0.03,
       trails: 2.5,
     }),
@@ -158,7 +178,7 @@ test('the strength lanes are floats, not the int lanes beside them', () => {
   // this shape invites, so the packed bytes are checked to be a real float32
   // rather than an integer that happens to sit in the lane.
   const base = WORLD_DATA_SIZE / 4 + 8;
-  const buffer = packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, true, {
+  const buffer = packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, BOTH, {
     walls: 1.0,
     trails: 1.0,
   });
@@ -217,13 +237,13 @@ test('packPickUniforms defaults the highlight to the negative sentinel', () => {
 test('the camera strengths land in their own lanes, and default to off', () => {
   const base = WORLD_DATA_SIZE / 4 + 12;
   const off = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, true, STRENGTHS),
+    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, BOTH, STRENGTHS),
   );
   assert.equal(off[base], 0);
   assert.equal(off[base + 1], 0);
 
   const on = new Float32Array(
-    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, true, STRENGTHS, {
+    packEntityUpdateUniforms(WORLD, [1, 1], [1, 1], 0, null, BOTH, STRENGTHS, {
       walls: 0.25,
       trails: 0.5,
     }),

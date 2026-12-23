@@ -26,7 +26,7 @@ export const WORKGROUP_SIZE = 256;
  * Workgroups needed to cover `entityCount` entities.
  *
  * Rounds UP, so the last group is partly out of range -- the shader's
- * `if (index >= arrayLength(&entities)) { return; }` is what makes that safe,
+ * `if (index >= entity_capacity()) { return; }` is what makes that safe,
  * and the two must be read together. At the default 600,000 entities this is
  * 2344 groups covering 600,064 invocations, so 64 of them return immediately.
  *

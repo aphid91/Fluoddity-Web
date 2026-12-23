@@ -41,7 +41,7 @@ test('exact multiples do not allocate a spare group', () => {
 
 test('the default entity count dispatches 2344 groups', () => {
   // 600,000 / 256 = 2343.75. The 64 extra invocations are why the shader's
-  // `index >= arrayLength(&entities)` guard is load-bearing rather than
+  // `index >= entity_capacity()` guard is load-bearing rather than
   // defensive.
   assert.equal(ENTITY_COUNT, 600_000);
   assert.equal(workgroupsFor(ENTITY_COUNT), 2344);

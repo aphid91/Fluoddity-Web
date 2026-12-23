@@ -24,7 +24,8 @@
 // THE STRUCT ONLY -- its operations name the binding below, so they follow it.
 #include "freeList.wgsl"
 
-@group(0) @binding(0) var<storage, read_write> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read_write> entities : array<vec4f>;
+#include "entityStore.wgsl"
 @group(0) @binding(1) var<storage, read_write> freelist : FreeList;
 
 #include "freeListOps.wgsl"
@@ -62,9 +63,9 @@ fn distance_to_segment(p: vec2f, a: vec2f, b: vec2f) -> f32 {
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let index = gid.x;
-    if (index >= arrayLength(&entities)) { return; }
+    if (index >= entity_capacity()) { return; }
 
-    let e = entities[index];
+    let e = load_entity(index);
     // Already dead: nothing to erase, and pushing its index again would be a
     // DOUBLE FREE -- the same slot handed to two future brushes. This branch is
     // the only thing preventing that, since the eraser is dragged over the same
@@ -79,5 +80,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // racing this sees either a live particle or a dead one, never a live index
     // sitting on the free list.
     free_list_give(index);
-    entities[index] = make_entity_dead();
+    store_entity(index, make_entity_dead());
 }

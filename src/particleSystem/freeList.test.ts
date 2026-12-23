@@ -58,30 +58,25 @@ test('an empty pool has a zero head', () => {
 // ---------------------------------------------------------------------------
 
 test('deadEntityBytes writes config_index where the layout says it is', () => {
-  const misc = ENTITY.members.find((m) => m.name === 'misc');
-  assert.ok(misc, 'Entity has a misc member');
-  // config_index is misc.y -- the second lane of that vec4.
-  const configIndexLane = misc.floatIndex + 1;
-  assert.equal(configIndexLane, 5, 'the lane deadEntityBytes hardcodes');
-  assert.equal(ENTITY_STRIDE / 4, 8, 'floats per entity');
-
+  // The buffer is split: 3 pos_vel (lanes 0-11), then 3 misc (12-23), and
+  // config_index is misc.y. Spelled out here rather than computed with the same
+  // helper the code uses, which would agree with itself however wrong it was.
+  assert.equal(ENTITY.members.find((m) => m.name === 'misc')?.size, 16);
   const bytes = deadEntityBytes(3);
   assert.equal(bytes.byteLength, 3 * ENTITY_STRIDE);
-
   const ints = new Int32Array(bytes);
-  for (let i = 0; i < 3; i++) {
-    assert.equal(ints[i * 8 + configIndexLane], DEAD_CONFIG, `entity ${i} is dead`);
-  }
+  for (const lane of [13, 17, 21]) assert.equal(ints[lane], DEAD_CONFIG);
 });
 
 test('deadEntityBytes zeroes every lane except config_index', () => {
   // The trap this guards: a naively zeroed buffer is a buffer of LIVE particles
   // on config 0, not an empty world.
-  const ints = new Int32Array(deadEntityBytes(2));
-  for (let i = 0; i < ints.length; i++) {
-    if (i % 8 === 5) continue;
-    assert.equal(ints[i], 0, `lane ${i % 8} of entity ${Math.floor(i / 8)} is zero`);
-  }
+  const ints = [...new Int32Array(deadEntityBytes(2))];
+  assert.equal(ints.filter((v) => v === DEAD_CONFIG).length, 2);
+  assert.equal(ints.filter((v) => v === 0).length, 2 * 8 - 2);
+  // Zeroed positions are also how the physics spots a particle that MIGHT be
+  // dead without reading misc (`load_for_step`).
+  assert.deepEqual(ints.slice(0, 8), [0, 0, 0, 0, 0, 0, 0, 0]);
 });
 
 test('a dead config index is negative', () => {

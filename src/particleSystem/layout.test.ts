@@ -14,7 +14,10 @@ import {
   CONFIG_DATA,
   CONFIG_DATA_FLOATS,
   CONFIG_DATA_STRIDE,
+  ENTITY_HALF_STRIDE,
   ENTITY_STRIDE,
+  entityConfigLane,
+  entityMiscOffset,
   WORLD_DATA_SIZE,
   assertLaneMap,
   layoutOf,
@@ -154,4 +157,14 @@ test('assertLaneMap rejects a lane map that has drifted', () => {
     () => assertLaneMap('ConfigData', { nosuchmember: 0 }),
     /no member matching lane constant/,
   );
+});
+
+test('the split entity buffer puts every misc after every pos_vel', () => {
+  // Checked against numbers worked out by hand. A wrong offset here does not
+  // crash: it reads one particle's position as another's "am I dead?".
+  assert.equal(entityMiscOffset(0, 10), 160);
+  assert.equal(entityMiscOffset(9, 10), 304);
+  assert.equal(entityMiscOffset(9, 10) + ENTITY_HALF_STRIDE, 10 * ENTITY_STRIDE);
+  assert.equal(entityConfigLane(0, 10), 41);
+  assert.equal(entityConfigLane(3, 0), 13);
 });

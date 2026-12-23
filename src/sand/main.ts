@@ -400,7 +400,7 @@ async function main(): Promise<void> {
 
   const field = await StrafeField.create(device, system.canvasSize);
   field.setWrap(false);
-  system.setStrafeField(field.view(), field.size);
+  system.setStrafeField(field.view(), field.size, field.painted);
 
   // THE CAMERA, one for the session and bound into every world the orchestrator
   // builds -- see `Webcam`'s header. Sand keeps its own saved setup, apart from

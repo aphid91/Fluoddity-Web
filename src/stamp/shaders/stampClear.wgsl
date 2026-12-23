@@ -36,7 +36,8 @@
 #include "freeList.wgsl"
 #include "stampBox.wgsl"
 
-@group(0) @binding(0) var<storage, read_write> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read_write> entities : array<vec4f>;
+#include "entityStore.wgsl"
 // MUST be named exactly `freelist` -- see `freeListOps.wgsl`.
 @group(0) @binding(1) var<storage, read_write> freelist : FreeList;
 @group(0) @binding(2) var<uniform>             u        : StampUniforms;
@@ -54,7 +55,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     let index = gid.x;
     if (index >= entity_count()) { return; }
 
-    let e = entities[index];
+    let e = load_entity(index);
     // ALREADY DEAD SLOTS ARE LEFT ALONE. Returning one that is already in the
     // pool would be a double-free: the same index offered to two brushes, which
     // is the single worst failure the pool has. `e_is_dead` first, always.
@@ -67,5 +68,5 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     // one, never a live index sitting on the free list. Doing it the other way
     // round opens exactly that window.
     free_list_give(index);
-    entities[index] = make_entity_dead();
+    store_entity(index, make_entity_dead());
 }

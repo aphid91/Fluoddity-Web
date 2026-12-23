@@ -40,8 +40,10 @@
 #include "common.wgsl"
 #include "freeList.wgsl"
 
-@group(0) @binding(0) var<storage, read>       src      : array<Entity>;
-@group(0) @binding(1) var<storage, read_write> dst      : array<Entity>;
+@group(0) @binding(0) var<storage, read>       entities : array<vec4f>;
+#include "entityLoad.wgsl"
+// Copied back over `entities` whole, so it is split the same way.
+@group(0) @binding(1) var<storage, read_write> dst      : array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> freelist : FreeList;
 // The scanned partials: element w is the number of live entities in workgroups
 // before w.
@@ -56,6 +58,11 @@ struct ScatterUniforms {
 @group(0) @binding(4) var<uniform> u : ScatterUniforms;
 
 fn entity_count() -> u32 { return u.params.x; }
+
+fn store_dst(index: u32, e: Entity) {
+    dst[index] = e.pos_vel;
+    dst[entity_capacity() + index] = e.misc;
+}
 
 // THE LIVE COUNT IS READ FROM THE SCAN, NOT PASSED IN.
 //
@@ -83,7 +90,7 @@ fn main(
     // Liveness, with out-of-range treated as dead. Every invocation must reach
     // the barriers below, so this is a value rather than an early return.
     var live = 0u;
-    if (index < entity_count() && !e_is_dead(src[index])) {
+    if (index < entity_count() && !e_is_dead(load_entity(index))) {
         live = 1u;
     }
     flags[local] = live;
@@ -126,13 +133,13 @@ fn main(
     // none internally, so a design where two invocations raced for one slot
     // could not be fixed by reordering the lines here.
     if (index >= live_count()) {
-        dst[index] = make_entity_dead();
+        store_dst(index, make_entity_dead());
     }
 
     if (live == 1u) {
         // A LIVE ENTITY lands at its global rank, which is unique: no two
         // invocations share both a workgroup offset and a within-group rank.
-        dst[group_offset + rank] = src[index];
+        store_dst(group_offset + rank, load_entity(index));
     }
 
     // --- the free list ----------------------------------------------------

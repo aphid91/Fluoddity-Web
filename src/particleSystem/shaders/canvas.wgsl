@@ -10,8 +10,8 @@
 //
 // It also lands the step's TRAIL DEPOSITS: the entity update added them to the
 // splat accumulator with atomics (entityUpdate.wgsl `deposit`), and each
-// fragment here takes its own pixel's sum, adds it after the decay, and zeroes
-// it for the next step.
+// fragment here reads its own pixel's sum and adds it after the decay. The host
+// zeroes the whole accumulator after this pass (particleSystem.ts `updateCanvas`).
 //
 // THREE TRANSLATIONS WORTH KNOWING:
 //
@@ -43,18 +43,22 @@ struct CanvasUniforms {
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
 
 // The splat accumulator -- see the binding in entityUpdate.wgsl. Plain i32 on
-// this side: each fragment owns its own pair, so nothing else touches it while
-// this pass runs.
-@group(0) @binding(1) var<storage, read_write> splat : array<i32>;
+// this side: nothing writes it while this pass runs.
+//
+// READ-ONLY, AND THAT IS PERFORMANCE. Each fragment used to zero its own pair
+// as it read it. That is fine while the simulation fits in the GPU's cache and
+// falls off a cliff once it does not: on an RTX 5060 this pass went from 38 to
+// 320 us between world sizes 0.6 and 0.7, and was most of the frame at 1.0.
+// Reading here and clearing the buffer in one command does the same job for a
+// few percent of that. Do not fold the zeroing back in.
+@group(0) @binding(1) var<storage, read> splat : array<i32>;
 
-// This pixel's deposits, in canvas units, zeroing them for the next step. The
-// target is the canvas's own size, so the fragment's pixel is the
-// accumulator's -- indexed row-major from the top, as `deposit` writes it.
-fn take_splat(pixel: vec2u) -> vec4f {
+// This pixel's deposits, in canvas units. The target is the canvas's own size,
+// so the fragment's pixel is the accumulator's -- indexed row-major from the
+// top, as `deposit` writes it.
+fn read_splat(pixel: vec2u) -> vec4f {
     let i = (pixel.y * textureDimensions(canvas_texture, 0).x + pixel.x) * 2u;
     let value = vec2f(f32(splat[i]), f32(splat[i + 1u])) / SPLAT_FIXED_SCALE;
-    splat[i] = 0;
-    splat[i + 1u] = 0;
     return vec4f(value, 0.0, 0.0);
 }
 
@@ -139,11 +143,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // FRAME 0 IS THE TRAIL CLEAR. This is not bookkeeping -- `reset()` on the
     // host does nothing but set frame_count to 0, and this line is what
     // actually erases the canvas (see particle_system.py:259-275).
-    // Drained BEFORE the frame-0 early out, so a reset still leaves the
-    // accumulator empty.
-    let splat_add = take_splat(vec2u(in.clip.xy));
-
     if (frame_count() == 0) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+
+    let splat_add = read_splat(vec2u(in.clip.xy));
 
     var canvas_color : vec4f;
     var TRAIL_DIFFUSION = clamp(world_trail_diffusion(u.world), 0.001, 1.0);

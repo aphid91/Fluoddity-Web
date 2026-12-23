@@ -73,7 +73,8 @@
 // may name this binding -- which is why get_cohort takes the entity count as a
 // parameter instead of calling arrayLength() itself.
 
-@group(0) @binding(0) var<storage, read> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read> entities : array<vec4f>;
+#include "entityLoad.wgsl"
 @group(0) @binding(1) var<storage, read> configs  : array<ConfigData>;
 
 // The config buffer's layout -- see entityUpdate.wgsl, which is built with the
@@ -96,7 +97,7 @@ override CONFIG_PER_COHORT: bool = false;
 fn entity_slot(e: Entity, index: u32) -> i32 {
     var config_index = e_config_index(e);
     if (CONFIG_PER_COHORT) {
-        config_index = i32(floor(get_cohort(index, configs[0], arrayLength(&entities))));
+        config_index = i32(floor(get_cohort(index, configs[0], entity_capacity())));
     }
     return clamp(config_index, 0, world_config_count(u.world) - 1);
 }
@@ -120,7 +121,7 @@ fn entity_slot(e: Entity, index: u32) -> i32 {
 // dead space Rule's 16-byte alignment forces to exist whether or not anything
 // is written there. The cohort highlight needs to compare which COHORT two
 // successive picks landed on, and the host cannot recompute it: get_cohort
-// divides by arrayLength(&entities), and reproducing that host-side is the same
+// divides by entity_capacity(), and reproducing that host-side is the same
 // class of mistake as reproducing the rule (see the header). So the shader
 // reports it, and the struct is still 336 bytes.
 struct PickResult {
@@ -248,10 +249,10 @@ const NO_HIT: u32 = 0xFFFFFFFFu;
 @compute @workgroup_size(256)
 fn reduce(@builtin(global_invocation_id) gid: vec3u) {
     let index = gid.x;
-    if (index >= arrayLength(&entities)) { return; }
+    if (index >= entity_capacity()) { return; }
     if (index > INDEX_MASK) { return; }   // beyond what the key can encode
 
-    let e = entities[index];
+    let e = load_entity(index);
     let pos = e_pos(e);
 
     // Straight-line, deliberately NOT toroidal. Picking is a UI affordance, and
@@ -281,7 +282,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
         // that have no other keyboard route.
         if (highlighted_cohort() >= 0.0) {
             let config = configs[entity_slot(e, index)];
-            let cohort = floor(get_cohort(index, config, arrayLength(&entities)));
+            let cohort = floor(get_cohort(index, config, entity_capacity()));
             if (cohort != highlighted_cohort()) { return; }
         }
 
@@ -308,7 +309,7 @@ fn reduce(@builtin(global_invocation_id) gid: vec3u) {
     // nearer interloper can steal the confirmation. See CONFIRM_SNAP_FRACTION.
     if (highlighted_cohort() >= 0.0 && dist_norm <= CONFIRM_SNAP_FRACTION) {
         let config = configs[entity_slot(e, index)];
-        let cohort = floor(get_cohort(index, config, arrayLength(&entities)));
+        let cohort = floor(get_cohort(index, config, entity_capacity()));
         if (cohort == highlighted_cohort()) { dist_norm = 0.0; }
     }
 
@@ -337,9 +338,9 @@ fn derive() {
     if (key == NO_HIT) { return; }
 
     let index = key & INDEX_MASK;
-    if (index >= arrayLength(&entities)) { return; }   // paranoia; cannot happen
+    if (index >= entity_capacity()) { return; }   // paranoia; cannot happen
 
-    let e = entities[index];
+    let e = load_entity(index);
 
     // The winner's position, from THE SAME READ of the same record that the
     // rule below comes from. The desktop instead looks the position up
@@ -358,7 +359,7 @@ fn derive() {
     // mutation, so it is copied, not derived -- deriving again would mutate it
     // twice.
     let config = configs[entity_slot(e, index)];
-    let cohort = get_cohort(index, config, arrayLength(&entities));
+    let cohort = get_cohort(index, config, entity_capacity());
     result.rule = config.rule;
 
     // FLOORED, because that is what cohort IDENTITY is. get_cohort returns a

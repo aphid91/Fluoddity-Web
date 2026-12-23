@@ -173,8 +173,8 @@ function callsFreeListOp(source: string, op: 'take' | 'give'): boolean {
 
 test('the copy passes bind the entity buffer read-only', () => {
   // Structural proof that a copy cannot mutate the world.
-  assert.match(SCATTER, /var<storage, read>\s+src\s+:\s+array<Entity>/);
-  assert.match(COUNT, /var<storage, read>\s+entities\s+:\s+array<Entity>/);
+  assert.match(SCATTER, /var<storage, read>\s+entities\s+:\s+array<vec4f>/);
+  assert.match(COUNT, /var<storage, read>\s+entities\s+:\s+array<vec4f>/);
 });
 
 test('paste only takes from the pool, never gives', () => {
@@ -198,7 +198,7 @@ test('clear pushes to the pool before zeroing the entity', () => {
   // this must see either a live particle or a dead one, never a live index
   // sitting on the free list.
   const push = CLEAR_SRC.indexOf('free_list_give(index)');
-  const zero = CLEAR_SRC.indexOf('entities[index] = make_entity_dead()');
+  const zero = CLEAR_SRC.indexOf('store_entity(index, make_entity_dead())');
   assert.ok(push > 0 && zero > 0, 'both writes must be present');
   assert.ok(push < zero, 'the push must precede the zeroing');
 });
@@ -272,7 +272,7 @@ test('the scatter stores positions verbatim, leaving the remap to paste', () => 
     !/stamp_remap_point\s*\(/.test(SCATTER_SRC),
     'a copy must store world coordinates as they were',
   );
-  assert.match(SCATTER_SRC, /dst\[destination\] = src\[index\]/);
+  assert.match(SCATTER_SRC, /dst\[destination\] = load_entity\(index\)/);
 });
 
 // ---------------------------------------------------------------------------
