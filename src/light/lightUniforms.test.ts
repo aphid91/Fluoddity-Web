@@ -39,19 +39,20 @@ test('every lane lands where the struct says', () => {
   assert.deepEqual([...f32.slice(0, 7)], [1600, 900, 800, 600, 0.25, -0.5, 3]);
   assert.deepEqual([...i32.slice(8, 12)], [512, 256, 300000, 1]);
   assert.equal(f32[15], 7);
-  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[48 + i], v));
+  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[52 + i], v));
   const s = {
     ...INPUTS.settings,
     signal: 4, sensitivity: 3, signal2: 5, sensitivity2: -2,
     offset: 0.25, ratio: 0.3, softness: 0.4, unlitGlow: 0.5, headlights: -0.5,
     strength: 2, air: 0.6, hueShift: 0.5, saturation: 1.5,
     bodyColor: 0.7, tint: 0.1, tintColor: 0xff0033, wallGlow: 1.1,
-    afterglow: 0.75, bounce: 0.9, hueDrag: 0, staticDrag: 1,
+    afterglow: 0.75, bounce: 0.9, hueDrag: 0,
+    bar: 2, barColor: 0xff0000, sun: 0.5, sunColor: 0x00ff00,
   };
   const styled = new Float32Array(packLightUniforms({ ...INPUTS, settings: s }));
   const expected: Record<number, number[]> = {
     20: [4, 3, 5, -2], 24: [0.25, 0.3, 0.4, 0.5], 28: [2, 0.6, Math.PI, 1.5],
-    16: [0, 0, 1.1], 34: [0.7], 36: [1, 0, 0.2, 0.1], 40: [0.25, 0.9], 43: [-0.35], 44: [25],
+    16: [0, 0, 1.1], 34: [0.7], 36: [1, 0, 0.2, 0.1], 40: [0.25, 0.9], 43: [-0.35], 44: [6, 0, 0], 48: [0, 0.5, 0],
   };
   for (const [at, values] of Object.entries(expected)) {
     values.forEach((v, i) => close(styled[Number(at) + i], v));

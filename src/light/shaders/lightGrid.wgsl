@@ -32,8 +32,7 @@
 @group(0) @binding(7) var light_sampler : sampler;
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
 @group(0) @binding(9) var light_out : texture_storage_2d<rgba16float, write>;
-// What the static lights travel through: x: extinction   yz: how they turn, in
-// radians per world unit in x and in y
+// x: extinction
 @group(0) @binding(10) var matter_out : texture_storage_2d<rgba16float, write>;
 // The painted field: walls in rg, trails in ba.
 @group(0) @binding(11) var field_texture : texture_2d<f32>;
@@ -45,8 +44,8 @@
 @group(0) @binding(15) var<storage, read_write> memory : array<f32>;
 // Three per pixel: the colours of the matter in it, summed as `deposits` are.
 @group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
-// What lightStatic.wgsl adds up.
-@group(0) @binding(17) var<storage, read> static_light : array<vec4f>;
+// Fluence of the Bar and of the Sun, which have no colour in the solve.
+@group(0) @binding(17) var<storage, read> outside_result : array<vec2f>;
 
 const DEPOSITS : i32 = 6;
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
@@ -243,7 +242,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
     vectors[i] = vec4f(u.look.xy * flow / average, facing);
-    textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, u.still.x * flow / average, 0.0));
+    textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, 0.0, 0.0, 0.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +322,7 @@ fn finish(@builtin(global_invocation_id) gid: vec3u) {
 fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
-    let fixed = static_light[i].xyz;
-    finish_pixel(vec2i(gid.xy), i, vec4f(max(yc_to_rgb(fixed), vec3f(0.0)), fixed.x));
+    let outside = outside_result[i] / (2.0 * PI);
+    let color = outside.x * u.bar.rgb + outside.y * u.sun.rgb;
+    finish_pixel(vec2i(gid.xy), i, vec4f(color, dot(color, vec3f(1.0 / 3.0))));
 }

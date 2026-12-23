@@ -22,7 +22,6 @@ const expand = (...parts: string[]): string =>
 const grid = expand('shaders', 'lightGrid.wgsl');
 const solve = expand('shaders', 'lightSolve.wgsl');
 const view = expand('shaders', 'lightView.wgsl');
-const fixed = expand('shaders', 'lightStatic.wgsl');
 const camBrush = expand('..', 'camera', 'shaders', 'camBrush.wgsl');
 const host = (name: string): string => fs.readFileSync(path.join(here, name), 'utf8');
 
@@ -93,7 +92,7 @@ test('the signals are in the order of the dropdown', () => {
 });
 
 test('textures are sampled at an explicit level', () => {
-  for (const source of [grid, solve, view, fixed]) assert.doesNotMatch(source, /textureSample\(/);
+  for (const source of [grid, solve, view]) assert.doesNotMatch(source, /textureSample\(/);
 });
 
 test('the host and the shaders agree on sizes', () => {
@@ -115,19 +114,19 @@ test('the host and the shaders agree on sizes', () => {
     assert.match(solve, new RegExp(`@workgroup_size\\(256\\)\\s*fn ${entry}\\(`));
   }
   assert.equal(constant(solver, 'WORKGROUP'), 256);
-  assert.equal(constant(solver, 'KEPT_BYTES'), 4 * constant(solve, 'KEPT_WORDS'));
-  assert.equal(constant(solver, 'ARRIVING_BYTES'), 4 * constant(solve, 'ARRIVING_WORDS'));
+  for (const words of ['kept', 'other', 'arriving']) {
+    const [, plain, lit] =
+      new RegExp(`fn ${words}_words\\(\\) -> i32 \\{ return select\\((\\d), (\\d), OUTSIDE\\); \\}`).exec(solve)!;
+    for (const [name, count] of [['plain', plain], ['outside', lit]] as const) {
+      assert.match(solver, new RegExp(`${name}: \\{[^}]*${words}: ${4 * Number(count)}\\b`));
+    }
+  }
   for (const entry of ['splat', 'colors']) {
     assert.match(grid, new RegExp(`@workgroup_size\\(256\\)\\s*fn ${entry}\\(`));
   }
   for (const entry of ['bounce', 'finish_lit']) {
     assert.match(grid, new RegExp(`@workgroup_size\\(8, 8\\)\\s*fn ${entry}\\(`));
   }
-  const fixedHost = host('staticLights.ts');
-  assert.match(fixed, /@workgroup_size\(64\)\s*fn march\(/);
-  assert.match(fixed, /@workgroup_size\(8, 8\)\s*fn shine\(/);
-  assert.equal(constant(fixedHost, 'MARCH_WORKGROUP'), 64);
-  assert.equal(constant(fixedHost, 'SHINE_WORKGROUP'), 8);
 });
 
 test('light that goes on bouncing always dies away', () => {
@@ -138,7 +137,7 @@ test('light that goes on bouncing always dies away', () => {
 });
 
 test('a beam leaves each end of a step the way that end faces', () => {
-  assert.match(solve, /return join\(Ray\(p\.F, p\.B, p\.T\), Ray\(q\.F, q\.B, q\.T\)\);/);
+  assert.match(solve, /return join\(Ray\(p\.F, p\.B, p\.T, p\.SF, p\.SB\), Ray\(q\.F, q\.B, q\.T, q\.SF, q\.SB\)\);/);
   assert.match(solve, /Half\(light \* beam\(v\.zw, ahead\), light \* beam\(v\.zw, -ahead\)/);
   // The axes trade places in the second pass, for both of the pixel's vectors.
   assert.match(solve, /select\(vectors\[i\]\.yxwz, vectors\[i\], params\.level\.y == 0\)/);

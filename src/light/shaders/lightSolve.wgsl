@@ -35,6 +35,16 @@
 // eight directions and longer ones blend their neighbours, so a beam cannot be
 // much narrower than 45 degrees.
 //
+// THE STATIC LIGHTS COME IN AT THE EDGE. The solve needs a rim outside the last
+// pixels anyway, opaque so that nothing comes back round; it may as well glow. The
+// Bar glows along part of it, all ways alike. The Sun glows along all of it, one
+// way only: rays carry just how much of the rim they SEE, and the direction is put
+// in where they hand it over, by weighing that with the Sun's own table instead of
+// `cones`. The hand-over is where a direction is known as finely as the distance
+// calls for, which is the same bargain the rest of the solve makes. Both are plain
+// numbers beside the light, one each: Hue Drag leaves them alone, and their colour
+// is put on at the end. With both off, OUTSIDE compiles all of it away.
+//
 // HOST SIDE: lightSolver.ts (buffers, dispatch order), lightMath.ts (weights).
 // ============================================================================
 
@@ -42,7 +52,7 @@ struct Params {
     // x: length   y: pass (0 travels +x, 1 travels +y)   z: cols   w: rows
     level : vec4i,
     // x: rays (or pixels) to compute   y: this is the longest level
-    // z: where the PARENT level's weights start in `cones`   w: reserved
+    // z: where the PARENT level's weights start in `cones`   w: how long that is
     work  : vec4i,
     // xy: half-step lengths, flat and steep, in columns   zw: a pixel's size in
     // world units, along the columns and across them
@@ -58,12 +68,19 @@ struct Frame {
 @group(0) @binding(3) var<uniform> frame : Frame;
 @group(0) @binding(4) var<storage, read> cones : array<f32>;
 @group(0) @binding(5) var<storage, read> kept_in : array<u32>;
-@group(0) @binding(6) var<storage, read> other_in : array<vec2u>;
+@group(0) @binding(6) var<storage, read> other_in : array<u32>;
 @group(0) @binding(7) var<storage, read_write> kept_out : array<u32>;
-@group(0) @binding(8) var<storage, read_write> other_out : array<vec2u>;
+@group(0) @binding(8) var<storage, read_write> other_out : array<u32>;
 @group(0) @binding(9) var<storage, read> arriving_in : array<u32>;
 @group(0) @binding(10) var<storage, read_write> arriving_out : array<u32>;
 @group(0) @binding(11) var<storage, read_write> result : array<vec4f>;  // fluence
+// The static lights, laid out by edgeLights.ts.
+@group(0) @binding(12) var<storage, read> outside : array<f32>;
+@group(0) @binding(13) var<storage, read_write> outside_result : array<vec2f>;  // fluence of the Bar, and of the Sun
+
+/// Whether there are static lights. They do not go round a Wrap world, and while
+/// there are any, nor does anything else: the rim is in the way.
+override OUTSIDE : bool = false;
 
 // How many times round a Wrap world light is followed. The haze has all but
 // extinguished it by then; a hard stop would show as a step at the world's seam.
@@ -73,8 +90,9 @@ const LAPS : i32 = 4;
 // small angle, which fp16 would otherwise flush.
 const ARRIVING_SCALE : f32 = 64.0;
 
-const KEPT_WORDS : i32 = 3;
-const ARRIVING_WORDS : i32 = 3;
+fn kept_words() -> i32 { return select(3, 4, OUTSIDE); }
+fn other_words() -> i32 { return select(2, 3, OUTSIDE); }
+fn arriving_words() -> i32 { return select(3, 5, OUTSIDE); }
 
 fn cols() -> i32 { return params.level.z; }
 fn rows() -> i32 { return params.level.w; }
@@ -110,40 +128,61 @@ fn through(T: vec3f, c: vec3f) -> vec3f { return vec3f(T.x * c.x, cmul(T.yz, c.y
 /// `T` for light going the other way: dims the same, turns the other way.
 fn turn_back(T: vec3f) -> vec3f { return vec3f(T.xy, -T.z); }
 
-struct Ray { F : vec3f, B : vec3f, T : vec3f, }
+// SF and SB are F and B for the Bar, in x, and for how much of the rim is seen.
+struct Ray { F : vec3f, B : vec3f, T : vec3f, SF : vec2f, SB : vec2f, }
 fn join(p: Ray, q: Ray) -> Ray {
-    return Ray(q.F + through(q.T, p.F),
-               p.B + through(turn_back(p.T), q.B),
-               vec3f(p.T.x * q.T.x, cmul(p.T.yz, q.T.yz)));
+    var r = Ray(q.F + through(q.T, p.F),
+                p.B + through(turn_back(p.T), q.B),
+                vec3f(p.T.x * q.T.x, cmul(p.T.yz, q.T.yz)), vec2f(0.0), vec2f(0.0));
+    if (OUTSIDE) {
+        r.SF = q.SF + q.T.x * p.SF;
+        r.SB = p.SB + p.T.x * q.SB;
+    }
+    return r;
 }
 
 // ---------------------------------------------------------------------------
 // Storage. fp16 throughout.
 // ---------------------------------------------------------------------------
 
-struct Kept { light : vec3f, T : vec3f, }
+struct Kept { light : vec3f, T : vec3f, S : vec2f, }
 fn read_kept(index: i32) -> Kept {
-    let i = index * KEPT_WORDS;
+    let i = index * kept_words();
     let m = unpack2x16float(kept_in[i + 1]);
-    return Kept(vec3f(unpack2x16float(kept_in[i]), m.x), vec3f(m.y, unpack2x16float(kept_in[i + 2])));
+    var k = Kept(vec3f(unpack2x16float(kept_in[i]), m.x),
+                 vec3f(m.y, unpack2x16float(kept_in[i + 2])), vec2f(0.0));
+    if (OUTSIDE) { k.S = unpack2x16float(kept_in[i + 3]); }
+    return k;
 }
-fn read_other(index: i32) -> vec3f {
-    let o = other_in[index];
-    return vec3f(unpack2x16float(o.x), unpack2x16float(o.y).x);
+struct Other { light : vec3f, S : vec2f, }
+fn read_other(index: i32) -> Other {
+    let i = index * other_words();
+    var o = Other(vec3f(unpack2x16float(other_in[i]), unpack2x16float(other_in[i + 1]).x), vec2f(0.0));
+    if (OUTSIDE) { o.S = unpack2x16float(other_in[i + 2]); }
+    return o;
 }
 
-struct Arriving { near : vec3f, far : vec3f, }
+struct Arriving { near : vec3f, far : vec3f, outside_near : vec2f, outside_far : vec2f, }
 fn read_arriving(index: i32) -> Arriving {
-    let i = index * ARRIVING_WORDS;
+    let i = index * arriving_words();
     let b = unpack2x16float(arriving_in[i + 1]);
-    return Arriving(vec3f(unpack2x16float(arriving_in[i]), b.x),
-                    vec3f(b.y, unpack2x16float(arriving_in[i + 2])));
+    var v = Arriving(vec3f(unpack2x16float(arriving_in[i]), b.x),
+                     vec3f(b.y, unpack2x16float(arriving_in[i + 2])), vec2f(0.0), vec2f(0.0));
+    if (OUTSIDE) {
+        v.outside_near = unpack2x16float(arriving_in[i + 3]);
+        v.outside_far = unpack2x16float(arriving_in[i + 4]);
+    }
+    return v;
 }
 fn write_arriving(index: i32, v: Arriving) {
-    let i = index * ARRIVING_WORDS;
+    let i = index * arriving_words();
     arriving_out[i] = pack2x16float(v.near.xy);
     arriving_out[i + 1] = pack2x16float(vec2f(v.near.z, v.far.x));
     arriving_out[i + 2] = pack2x16float(v.far.yz);
+    if (OUTSIDE) {
+        arriving_out[i + 3] = pack2x16float(v.outside_near);
+        arriving_out[i + 4] = pack2x16float(v.outside_far);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +194,8 @@ struct Half {
     F      : vec3f,   // light leaving its far end, and its near one
     B      : vec3f,
     T      : vec3f,
+    SF     : vec2f,   // the same for the Bar, and for how much of the rim is seen
+    SB     : vec2f,
     length : f32,
     lit    : f32,     // the length again, each part weighed by how dim arriving light is by then
 }
@@ -171,7 +212,18 @@ fn beam(facing: vec2f, d: vec2f) -> f32 {
 }
 
 fn half_step(col: i32, rise: i32, row: i32) -> Half {
-    if (row >= rows()) { return Half(vec3f(0.0), vec3f(0.0), vec3f(0.0), 0.0, 0.0); }
+    if (row >= rows()) {
+        // The rim. It is next to the first row as well as the last, and which of
+        // them a ray is on its way to is which way it leans.
+        var first = vec2f(0.0);
+        var last = vec2f(0.0);
+        if (OUTSIDE && rise != 0) {
+            first = vec2f(outside[2 * params.work.w + col], 1.0);
+            last = vec2f(outside[2 * params.work.w + cols() + col], 1.0);
+        }
+        return Half(vec3f(0.0), vec3f(0.0), vec3f(0.0), select(last, first, rise > 0),
+                    select(first, last, rise > 0), 0.0, 0.0);
+    }
     let i = grid_index(col, row);
     let s = scene[i];
     let steep = abs(rise);
@@ -188,7 +240,8 @@ fn half_step(col: i32, rise: i32, row: i32) -> Half {
     let angle = 0.5 * (per_step.x + f32(rise) * per_step.y);
     let light = s.xyz * (depth * mean);
     let ahead = normalize(vec2f(1.0, f32(rise)) * params.shape.zw);
-    return Half(light * beam(v.zw, ahead), light * beam(v.zw, -ahead), t * vec3f(1.0, cos(angle), sin(angle)), length, length * mean);
+    return Half(light * beam(v.zw, ahead), light * beam(v.zw, -ahead), t * vec3f(1.0, cos(angle), sin(angle)),
+                vec2f(0.0), vec2f(0.0), length, length * mean);
 }
 
 fn grid_index(col: i32, row: i32) -> i32 {
@@ -199,7 +252,7 @@ fn grid_index(col: i32, row: i32) -> i32 {
 fn step_ray(col: i32, rise: i32, row: i32) -> Ray {
     let p = half_step(col, rise, row);
     let q = half_step(col, rise, wrap_row(row + rise));
-    return join(Ray(p.F, p.B, p.T), Ray(q.F, q.B, q.T));
+    return join(Ray(p.F, p.B, p.T, p.SF, p.SB), Ray(q.F, q.B, q.T, q.SF, q.SB));
 }
 
 fn join_weight(length: i32, rise: i32, bend: i32) -> f32 {
@@ -217,8 +270,8 @@ fn child(length: i32, block: i32, rise: i32, row: i32) -> Ray {
     let i = slot(length, block, rise, row);
     let k = read_kept(i);
     let o = read_other(i);
-    if ((block & 1) == 0) { return Ray(k.light, o, k.T); }
-    return Ray(o, k.light, k.T);
+    if ((block & 1) == 0) { return Ray(k.light, o.light, k.T, k.S, o.S); }
+    return Ray(o.light, k.light, k.T, o.S, k.S);
 }
 
 @compute @workgroup_size(256)
@@ -229,23 +282,30 @@ fn up(@builtin(global_invocation_id) gid: vec3u) {
     let id = ray_id(index, length);
     if (id.row >= wrap_rows()) { return; }
 
-    var sum = Ray(vec3f(0.0), vec3f(0.0), vec3f(0.0));
+    var sum = Ray(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0));
     for (var bend = -1; bend <= 1; bend++) {
         let w = join_weight(length, id.rise, bend);
         if (w == 0.0) { continue; }
         let a = (id.rise - bend) / 2;
         let r = join(child(length / 2, 2 * id.block, a, id.row),
                      child(length / 2, 2 * id.block + 1, id.rise - a, wrap_row(id.row + a)));
-        sum = Ray(sum.F + w * r.F, sum.B + w * r.B, sum.T + w * r.T);
+        sum = Ray(sum.F + w * r.F, sum.B + w * r.B, sum.T + w * r.T,
+                  sum.SF + w * r.SF, sum.SB + w * r.SB);
     }
     let first = (id.block & 1) == 0;
     let kept = select(sum.B, sum.F, first);
     let other = select(sum.F, sum.B, first);
-    let i = index * KEPT_WORDS;
+    let i = index * kept_words();
     kept_out[i] = pack2x16float(kept.xy);
     kept_out[i + 1] = pack2x16float(vec2f(kept.z, sum.T.x));
     kept_out[i + 2] = pack2x16float(sum.T.yz);
-    other_out[index] = vec2u(pack2x16float(other.xy), pack2x16float(vec2f(other.z, 0.0)));
+    let j = index * other_words();
+    other_out[j] = pack2x16float(other.xy);
+    other_out[j + 1] = pack2x16float(vec2f(other.z, 0.0));
+    if (OUTSIDE) {
+        kept_out[i + 3] = pack2x16float(select(sum.SB, sum.SF, first));
+        other_out[j + 2] = pack2x16float(select(sum.SF, sum.SB, first));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -268,10 +328,10 @@ fn around(@builtin(global_invocation_id) gid: vec3u) {
         let ahead = slot(length, 0, id.rise, wrap_row(id.row + lap * id.rise));
         let b = read_kept(behind);
         near = b.light + through(b.T, near);
-        far = read_other(ahead) + through(turn_back(read_kept(ahead).T), far);
+        far = read_other(ahead).light + through(turn_back(read_kept(ahead).T), far);
     }
     let w = cones[params.work.z + id.rise + length] * ARRIVING_SCALE;
-    write_arriving(index, Arriving(w * near, w * far));
+    write_arriving(index, Arriving(w * near, w * far, vec2f(0.0), vec2f(0.0)));
 }
 
 // ---------------------------------------------------------------------------
@@ -282,13 +342,31 @@ fn around(@builtin(global_invocation_id) gid: vec3u) {
 fn sibling(length: i32, block: i32, rise: i32, row: i32) -> Kept {
     if (length == 1) {
         let r = step_ray(block, rise, row);
-        return Kept(select(r.B, r.F, (block & 1) == 0), r.T);
+        let first = (block & 1) == 0;
+        return Kept(select(r.B, r.F, first), r.T, select(r.SB, r.SF, first));
     }
     return read_kept(slot(length, block, rise, row));
 }
 
+/// What the Bar and the Sun weigh along a ray: `way` 0 going forward, 1 back.
+fn weights(length: i32, rise: i32, way: i32) -> vec2f {
+    let at = params.work.z + rise + length;
+    return ARRIVING_SCALE * vec2f(cones[at], outside[way * params.work.w + at]);
+}
+
 fn parent(length: i32, block: i32, rise: i32, row: i32) -> Arriving {
-    if (params.work.y == 1 && !wraps()) { return Arriving(vec3f(0.0), vec3f(0.0)); }
+    if (params.work.y == 1 && !wraps()) {
+        // As long as the world is: its ends are on the rim.
+        var arriving = Arriving(vec3f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0));
+        if (OUTSIDE) {
+            let ends = 2 * params.work.w + 2 * cols();
+            arriving.outside_near = weights(length, rise, 0)
+                * vec2f(outside[ends + row], 1.0);
+            arriving.outside_far = weights(length, rise, 1)
+                * vec2f(outside[ends + rows() + 1 + wrap_row(row + rise)], 1.0);
+        }
+        return arriving;
+    }
     return read_arriving(slot(length, block, rise, row));
 }
 
@@ -301,7 +379,7 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
     if (id.row >= wrap_rows()) { return; }
 
     let first = (id.block & 1) == 0;
-    var out = Arriving(vec3f(0.0), vec3f(0.0));
+    var out = Arriving(vec3f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0));
     for (var bend = -1; bend <= 1; bend++) {
         let rise = 2 * id.rise + bend;
         let w = join_weight(2 * length, rise, bend);
@@ -312,12 +390,20 @@ fn down(@builtin(global_invocation_id) gid: vec3u) {
             let m = parent(2 * length, id.block / 2, rise, id.row);
             out.near += w * m.near;
             out.far += w * (cone * q.light + through(turn_back(q.T), m.far));
+            if (OUTSIDE) {
+                out.outside_near += w * m.outside_near;
+                out.outside_far += w * (weights(2 * length, rise, 1) * q.S + q.T.x * m.outside_far);
+            }
         } else {
             let start = wrap_row(id.row - (rise - id.rise));
             let p = sibling(length, id.block - 1, rise - id.rise, start);
             let m = parent(2 * length, id.block / 2, rise, start);
             out.near += w * (cone * p.light + through(p.T, m.near));
             out.far += w * m.far;
+            if (OUTSIDE) {
+                out.outside_near += w * (weights(2 * length, rise, 0) * p.S + p.T.x * m.outside_near);
+                out.outside_far += w * m.outside_far;
+            }
         }
     }
     write_arriving(index, out);
@@ -336,6 +422,7 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
 
     var light = vec3f(0.0);
     var own = 0.0;
+    var beyond = vec2f(0.0);
     for (var rise = -1; rise <= 1; rise++) {
         let cone = cones[rise + 1] * ARRIVING_SCALE;
         let me = half_step(col, rise, row);
@@ -351,10 +438,18 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
         light += me.lit * (n.far + cone * p.F + through(p.T, n.near));
 
         own += 4.0 * cone * (me.length - me.lit);
+        if (OUTSIDE) {
+            beyond += me.lit * (m.outside_near + weights(1, rise, 1) * q.SB + q.T.x * m.outside_far);
+            beyond += me.lit * (n.outside_far + weights(1, rise, 0) * p.SF + p.T.x * n.outside_near);
+        }
     }
     let i = grid_index(col, row);
     let fluence = (light + own * scene[i].xyz) / ARRIVING_SCALE;
     // The second pass adds to the first.
     let before = select(vec3f(0.0), result[i].xyz, params.level.y == 1);
     result[i] = vec4f(before + fluence, 0.0);
+    if (OUTSIDE) {
+        let last = select(vec2f(0.0), outside_result[i], params.level.y == 1);
+        outside_result[i] = last + beyond / ARRIVING_SCALE;
+    }
 }

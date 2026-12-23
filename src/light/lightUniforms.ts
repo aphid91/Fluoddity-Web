@@ -71,22 +71,19 @@ export interface LightSettings {
   // --- light that is not from particles ---
   /** 0..1: how much of the light falling on matter it gives back. */
   readonly bounce: number;
-  /** Hue Drag for the static lights, which have their own. */
-  readonly staticDrag: number;
-  /** Each light: brightness, 0 being off; colour, 0xRRGGBB; the rest is in `StaticLight`. */
+  /** Each static light: brightness, 0 being off; colour, 0xRRGGBB; where, in degrees. */
   readonly bar: number;
   readonly barColor: number;
-  readonly barDistance: number;
-  /** In degrees. */
   readonly barAngle: number;
-  readonly barLength: number;
+  /** 0..1: the share of the world's edge it covers. */
+  readonly barSpan: number;
   /** In turns a minute. */
   readonly barOrbit: number;
   readonly sun: number;
   readonly sunColor: number;
-  readonly sunDistance: number;
   readonly sunAngle: number;
-  readonly sunSize: number;
+  /** Degrees from the middle of its disc to its edge. */
+  readonly sunSoftness: number;
   readonly sunOrbit: number;
 
   // --- surfaces ---
@@ -130,18 +127,15 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     tint: prefs.lightTint,
     tintColor: prefs.lightTintColor,
     bounce: prefs.lightBounce,
-    staticDrag: prefs.lightStaticDrag,
     bar: prefs.lightBar,
     barColor: prefs.lightBarColor,
-    barDistance: prefs.lightBarDistance,
     barAngle: prefs.lightBarAngle,
-    barLength: prefs.lightBarLength,
+    barSpan: prefs.lightBarSpan,
     barOrbit: prefs.lightBarOrbit,
     sun: prefs.lightSun,
     sunColor: prefs.lightSunColor,
-    sunDistance: prefs.lightSunDistance,
     sunAngle: prefs.lightSunAngle,
-    sunSize: prefs.lightSunSize,
+    sunSoftness: prefs.lightSunSoftness,
     sunOrbit: prefs.lightSunOrbit,
     lampBrightness: prefs.lightLampBrightness,
     bodyBrightness: prefs.lightBodyBrightness,
@@ -161,7 +155,7 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 832 bytes. What the lanes are is in lightCommon.wgsl.
+ * `LightUniforms` -- 848 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
@@ -174,10 +168,11 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
  *   matter     : vec4f      offset 128
  *   tint       : vec4f      offset 144
  *   finish     : vec4f      offset 160
- *   still      : vec4f      offset 176
- *   swatches   : vec4f[40]  offset 192
+ *   bar        : vec4f      offset 176
+ *   sun        : vec4f      offset 192
+ *   swatches   : vec4f[40]  offset 208
  */
-export const LIGHT_UNIFORM_SIZE = 192 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = 208 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -221,6 +216,12 @@ const FULL_HUE_DRAG = 25;
  * the solver's eight directions can carry, and beams would jump between them.
  */
 const FULL_BEAM = 0.7;
+
+/**
+ * The Bar's glow at brightness 1, against 1 for a world surrounded by glow. More,
+ * because it covers only part of the way round.
+ */
+const FULL_BAR = 3;
 
 /** How much of each frame's light goes into the slow average: about a second's. */
 const MEMORY = 0.03;
@@ -312,7 +313,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     ],
     40,
   );
-  f32[44] = FULL_HUE_DRAG * settings.staticDrag;
-  writeSwatches(f32, 48, inputs.swatches);
+  f32.set(rgbOf(settings.barColor).map((v) => v * FULL_BAR * settings.bar), 44);
+  f32.set(rgbOf(settings.sunColor).map((v) => v * settings.sun), 48);
+  writeSwatches(f32, 52, inputs.swatches);
   return buffer;
 }

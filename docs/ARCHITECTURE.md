@@ -1542,7 +1542,7 @@ Camera draws PARTICLES.
 | `lightUniforms.ts` | What each slider means in physical units, and the one uniform |
 | `lightSolver.ts`, `lightSolve.wgsl` | The solve: buffers and dispatch order; the kernels |
 | `lightGrid.wgsl` | Particles onto the grid before the solve, textures out of it after; Bounce Light |
-| `beams.ts`, `staticLights.ts`, `lightStatic.wgsl` | The Bar and the Sun: where they are, the passes, the shader |
+| `edgeLights.ts` | The Bar and the Sun, as what comes in at the world's edge |
 | `lightColor.ts`, `lightColor.wgsl` | A colour as one number, and as (Y, C) |
 | `lightView.ts`, `lightView.wgsl` | The class the Camera calls, and the drawing |
 | `lightPresets.ts`, `ui/lightPresetControl.ts` | Named sets of every Light setting, and the dropdown both apps use |
@@ -1606,26 +1606,30 @@ nothing about the light, and the sprites are sharp however coarse it is.
 
 ### The Bar and the Sun
 
-Two lights that are not particles and may be outside the world. The solver's grid
-ends at the world's edge and its shortest rays have eight directions, so it can
-neither hold them nor give them hard shadows. Light only adds, so they are done
-apart and summed in `finish_lit`.
+Two lights that are not particles and shine in from outside the world. The solve
+needs a rim outside the last pixels anyway, opaque so that nothing comes back
+round. With a static light on, it glows, so they are part of the same solve and
+there is no pass, sampling or noise of their own.
 
-Both are a line facing the middle of the world, lit as 1 to 32 points. For each
-point, `march` sends a fan of rays across the world and records how much light has
-got how far, a shadow map in polar coordinates; `shine` then looks every pixel up in
-it. How many points depends on how far apart their shadows would fall (`beams.ts`),
-so the Bar takes 32 and a distant Sun a few.
-
-- **Distance 1 is the world's edge**, on every side. Brightness is held at the middle
-  of the world, so distance changes the shadows and not the exposure. Inside, it
-  stops growing.
+- **The Bar** glows along part of the rim, all ways alike: a profile over places.
+  An eighth of a turn puts its middle at a corner, whatever the world's aspect.
+  The rim is the light itself, not a window on something further off.
+- **The Sun** glows along all of it, one way only: a profile over directions. Rays
+  carry how much of the rim they see, and are weighed by the Sun's own angular
+  table where they hand it over. That table is `coneTable` with a radiance in it, so
+  the direction is as fine as the distance needs.
+- **Each is one number a ray**, beside the light. So Hue Drag leaves them alone, and
+  colour and brightness are put on in `finish_lit`. Light Strength is about lamps.
 - **They light everything the lamps do**: air, particles, Light Received, bounces.
-- **Static Hue Drag** is theirs alone, and zero by default. Light Strength is not
-  theirs either: it is about lamps.
-- **A Wrap world does not repeat them.** They enter it once, from outside.
-- **Off means free.** Off, no pass of theirs or of Bounce Light runs; and until one
-  is first turned on, its pipelines and buffers do not exist.
+- **While one is on, light does not go round a Wrap world**, the lamps' included: the
+  rim is in the way.
+- **Off means free.** `OUTSIDE` is a pipeline constant, and rays are stored without
+  the extra numbers. On, the solve took about half as long again in software
+  rendering, for one light or both.
+
+`edgeLights.ts` works out both profiles. In an empty world with next to no haze the
+Sun comes out even to 0.04%. An earlier version followed rays from 1 to 32 points of
+each light into a shadow map: it banded, and cost more.
 
 ### The solve
 

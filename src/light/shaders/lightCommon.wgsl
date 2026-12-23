@@ -46,9 +46,9 @@ struct LightUniforms {
     // z: how much of a new solve's light is remembered, for Light Received
     // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
-    // x: radians of hue per world unit that static light turns in an average trail
-    // yzw: reserved
-    still      : vec4f,
+    // rgb: the static lights, in colour and in brightness   w: reserved
+    bar        : vec4f,
+    sun        : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }
 

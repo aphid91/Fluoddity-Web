@@ -111,8 +111,16 @@ export function coneOffset(length: number): number {
  * take their angles from the geometry; shorter ones INHERIT theirs through the
  * joins, because a pair of points is weighed once, where the two halves
  * containing them meet, and has to weigh what the full-length lines through it do.
+ *
+ * With `radiance`, each angle counts for as much as there is light from it: what
+ * `edgeLights.ts` needs for a light that shines one way. It is given the angle
+ * from the direction of travel towards higher rows.
  */
-export function coneTable(cols: number, q: number): Float32Array<ArrayBuffer> {
+export function coneTable(
+  cols: number,
+  q: number,
+  radiance: (angle: number) => number = () => 1,
+): Float32Array<ArrayBuffer> {
   const [flat, steep] = stepLengths(q);
   let level = new Float64Array(2 * cols + 1);
   const samples = 8;
@@ -121,7 +129,8 @@ export function coneTable(cols: number, q: number): Float32Array<ArrayBuffer> {
       const f = (j + 0.5) / samples;
       const slope = (i + f) / cols - 1;
       const angle = q / (1 + (q * slope) ** 2) / cols / samples;
-      const weight = angle / (flat + (steep - flat) * Math.abs(slope));
+      const weight =
+        (angle * radiance(Math.atan(q * slope))) / (flat + (steep - flat) * Math.abs(slope));
       level[i] = level[i]! + weight * (1 - f);
       level[i + 1] = level[i + 1]! + weight * f;
     }

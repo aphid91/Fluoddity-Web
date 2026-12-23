@@ -180,24 +180,21 @@ export interface Preferences {
   readonly lightTintColor: number;
   /** How much of the light falling on matter it gives back. Zero is off, and free. */
   readonly lightBounce: number;
-  /** Hue Drag for the two static lights. */
-  readonly lightStaticDrag: number;
   /**
-   * The Bar and the Sun, lights that are not particles: brightness (zero is off,
-   * and free), colour as 0xRRGGBB, distance with 1 at the world's edge, angle in
-   * degrees anticlockwise from the right, extent, and turns a minute.
+   * The Bar and the Sun, lights that are not particles and shine in at the world's
+   * edge: brightness (zero is off, and free), colour as 0xRRGGBB, angle in degrees
+   * anticlockwise from the right, extent, and turns a minute. The Bar's extent is
+   * the share of the edge it covers, the Sun's its radius in degrees.
    */
   readonly lightBar: number;
   readonly lightBarColor: number;
-  readonly lightBarDistance: number;
   readonly lightBarAngle: number;
-  readonly lightBarLength: number;
+  readonly lightBarSpan: number;
   readonly lightBarOrbit: number;
   readonly lightSun: number;
   readonly lightSunColor: number;
-  readonly lightSunDistance: number;
   readonly lightSunAngle: number;
-  readonly lightSunSize: number;
+  readonly lightSunSoftness: number;
   readonly lightSunOrbit: number;
   /** How bright a lamp is itself, and matter with light on it. */
   readonly lightLampBrightness: number;
@@ -524,18 +521,15 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightTint: 0,
   lightTintColor: colorOfHue(0.08, 0.8),
   lightBounce: 0,
-  lightStaticDrag: 0,
   lightBar: 0,
   lightBarColor: 0xa8c8ff,
-  lightBarDistance: 1.1,
   lightBarAngle: 90,
-  lightBarLength: 2,
+  lightBarSpan: 0.25,
   lightBarOrbit: 0,
   lightSun: 0,
   lightSunColor: 0xffd9a0,
-  lightSunDistance: 4,
   lightSunAngle: 145,
-  lightSunSize: 0.1,
+  lightSunSoftness: 2,
   lightSunOrbit: 0,
   lightLampBrightness: 1.0,
   lightBodyBrightness: 1.0,
@@ -634,18 +628,15 @@ export const PREFERENCE_KINDS = {
   lightTint: 'float',
   lightTintColor: 'int',
   lightBounce: 'float',
-  lightStaticDrag: 'float',
   lightBar: 'float',
   lightBarColor: 'int',
-  lightBarDistance: 'float',
   lightBarAngle: 'float',
-  lightBarLength: 'float',
+  lightBarSpan: 'float',
   lightBarOrbit: 'float',
   lightSun: 'float',
   lightSunColor: 'int',
-  lightSunDistance: 'float',
   lightSunAngle: 'float',
-  lightSunSize: 'float',
+  lightSunSoftness: 'float',
   lightSunOrbit: 'float',
   lightLampBrightness: 'float',
   lightBodyBrightness: 'float',

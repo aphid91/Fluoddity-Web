@@ -260,16 +260,6 @@ function staticLight(
     }),
     setting({
       ...shared,
-      field: `light${key}Distance`,
-      label: `${about.title} Distance`,
-      tier: BASIC,
-      hi: 6.0,
-      help:
-        '(Light View) How far this light is from the middle of the world. 1 is the ' +
-        'edge, and below that it is inside.',
-    }),
-    setting({
-      ...shared,
       field: `light${key}Angle`,
       label: `${about.title} Angle`,
       tier: BASIC,
@@ -1285,40 +1275,29 @@ export const SETTINGS: readonly Setting[] = [
     help: '(Light View) The color Tint pulls towards.',
     group: 'Light Color',
   }),
-  setting({
-    field: 'lightStaticDrag',
-    label: 'Static Hue Drag',
-    tier: BASIC,
-    source: PREFS,
-    kind: SLIDER,
-    lo: -10.0,
-    hi: 10.0,
-    help:
-      '(Light View) Hue Drag for the Bar Light and the Sun, which the other slider ' +
-      'leaves alone. At 0 they keep the color you picked.',
-    group: 'Light Color',
-  }),
   ...staticLight('Bar', {
     name: 'Bar Light',
     title: 'Bar',
     help:
-      '(Light View) A long light beside the world, facing its middle, with soft ' +
-      'shadows. Costs nothing while off.',
-    extent: 'Length',
+      '(Light View) Part of the world’s edge glows, with soft shadows. Costs ' +
+      'nothing while off. While it is on, light does not wrap around.',
+    extent: 'Span',
     extentLabel: 'Bar Length',
-    extentHi: 4.0,
-    extentHelp: 'How long the bar is. The longer, the softer its shadows.',
+    extentHi: 1.0,
+    extentHelp:
+      'How much of the edge glows, up to all of it. The more, the softer the shadows.',
   }),
   ...staticLight('Sun', {
     name: 'Sun',
     title: 'Sun',
     help:
-      '(Light View) A small light far away, with hard shadows. Light Quality makes ' +
-      'them sharper. Costs nothing while off.',
-    extent: 'Size',
-    extentLabel: 'Sun Size',
-    extentHi: 1.0,
-    extentHelp: 'How large the sun is. The larger, the softer its shadows.',
+      '(Light View) Light from far away, all going one way, with hard shadows. ' +
+      'Costs nothing while off. While it is on, light does not wrap around.',
+    extent: 'Softness',
+    extentLabel: 'Sun Softness',
+    extentHi: 60.0,
+    extentHelp:
+      'How large the sun is in the sky, in degrees. The larger, the softer its shadows.',
   }),
   setting({
     field: 'lightLampBrightness',

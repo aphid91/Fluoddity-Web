@@ -19,6 +19,7 @@
  */
 
 import { timestampWrites } from '../gpu/passTimer.ts';
+import { type EdgeLights, outsideTable } from './edgeLights.ts';
 import {
   type LightGrid,
   coneOffset,
@@ -28,10 +29,11 @@ import {
 } from './lightMath.ts';
 
 const WORKGROUP = 256;
-const KEPT_BYTES = 12;
-const OTHER_BYTES = 8;
-/** `ARRIVING_WORDS` in the shader, in bytes. */
-const ARRIVING_BYTES = 12;
+/** `kept_words()` and so on in the shader, in bytes: without static lights, and with. */
+const RAY_BYTES = {
+  plain: { kept: 12, other: 8, arriving: 12 },
+  outside: { kept: 16, other: 12, arriving: 20 },
+} as const;
 const PARAMS_SIZE = 48;
 const FRAME_SIZE = 16;
 
@@ -44,19 +46,21 @@ export type SolverPipelines = Readonly<Record<EntryPoint, GPUComputePipeline>>;
 export async function createSolverPipelines(
   device: GPUDevice,
   module: GPUShaderModule,
+  /** Whether for solving with static lights: `OUTSIDE` in the shader. */
+  outside: boolean,
 ): Promise<SolverPipelines> {
   const layouts = {
-    up: layoutFor(device, 'up', [0, 1, 5, 6], [7, 8], [2, 3]),
+    up: layoutFor(device, 'up', [0, 1, 5, 6, 12], [7, 8], [2, 3]),
     around: layoutFor(device, 'around', [4, 5, 6], [10], [2, 3]),
-    down: layoutFor(device, 'down', [0, 1, 4, 5, 9], [10], [2, 3]),
-    gather: layoutFor(device, 'gather', [0, 1, 4, 9], [11], [2, 3]),
+    down: layoutFor(device, 'down', [0, 1, 4, 5, 9, 12], [10], [2, 3]),
+    gather: layoutFor(device, 'gather', [0, 1, 4, 9, 12], [11, 13], [2, 3]),
   };
   const built = await Promise.all(
     ENTRY_POINTS.map((entryPoint) =>
       device.createComputePipelineAsync({
         label: `light-${entryPoint}`,
         layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
-        compute: { module, entryPoint },
+        compute: { module, entryPoint, constants: { OUTSIDE: outside ? 1 : 0 } },
       }),
     ),
   );
@@ -103,13 +107,20 @@ export class LightSolver {
   readonly vectors: GPUBuffer;
   /** Per pixel: fluence, as (Y, C). */
   readonly result: GPUBuffer;
-  readonly bytes: number;
+  /** Per pixel: fluence of the Bar, and of the Sun, while there are any. */
+  readonly outsideResult: GPUBuffer;
 
   private readonly device: GPUDevice;
-  private readonly pipelines: SolverPipelines;
+  private readonly worldSize: readonly [number, number];
   private readonly buffers: GPUBuffer[] = [];
+  /** Everything about rays, which `usePipelines` replaces. */
+  private pipelines: SolverPipelines;
+  private rayBuffers: GPUBuffer[] = [];
+  /** What the static lights are, per axis; and which ones that is. */
+  private outside: GPUBuffer[] | null = null;
+  private lights = '';
   private readonly frameUniforms: GPUBuffer;
-  private readonly steps: Step[] = [];
+  private steps: Step[] = [];
   private wrap = false;
 
   /** `worldSize` is the world's extent, which with `grid` fixes the pixel's shape. */
@@ -122,6 +133,7 @@ export class LightSolver {
     this.device = device;
     this.pipelines = pipelines;
     this.grid = grid;
+    this.worldSize = worldSize;
     const { width, height } = grid;
     const pixels = width * height;
 
@@ -134,7 +146,46 @@ export class LightSolver {
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
     this.vectors = make('vectors', pixels * 16, STORAGE | COPY_DST);
     this.result = make('result', pixels * 16, STORAGE | COPY_SRC);
+    this.outsideResult = make('outside-result', pixels * 8);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
+    this.buildRays(false);
+    this.setFrame(false);
+  }
+
+  /**
+   * Solve with these from now on, which are for `lights` or for none. Between one
+   * and the other the rays are of another size, so their buffers are made anew.
+   */
+  usePipelines(pipelines: SolverPipelines, lights: EdgeLights | null): void {
+    if (this.pipelines !== pipelines) {
+      this.pipelines = pipelines;
+      this.buildRays(lights !== null);
+    }
+    if (lights === null || this.outside === null) return;
+    const wanted = JSON.stringify(lights);
+    if (this.lights === wanted) return;
+    this.lights = wanted;
+    this.outside.forEach((buffer, axis) => {
+      const table = outsideTable(lights, this.grid, this.worldSize, axis === 0 ? 0 : 1);
+      this.device.queue.writeBuffer(buffer, 0, table);
+    });
+  }
+
+  private buildRays(outside: boolean): void {
+    const { device, pipelines, worldSize } = this;
+    const { width, height } = this.grid;
+    const bytes = outside ? RAY_BYTES.outside : RAY_BYTES.plain;
+    for (const buffer of this.rayBuffers) buffer.destroy();
+    this.rayBuffers = [];
+    this.steps = [];
+    this.outside = outside ? [] : null;
+    this.lights = '';
+    const { STORAGE, UNIFORM, COPY_DST } = GPUBufferUsage;
+    const make = (label: string, size: number, usage = STORAGE): GPUBuffer => {
+      const buffer = device.createBuffer({ label: `light-${label}`, size, usage });
+      this.rayBuffers.push(buffer);
+      return buffer;
+    };
     const unused = make('unused', 16);
 
     // The two axes, longest storage first: both share one set of buffers.
@@ -148,11 +199,11 @@ export class LightSolver {
 
     const kept = new Map<number, GPUBuffer>();
     for (let length = 2; length <= Math.max(width, height); length *= 2) {
-      kept.set(length, make(`kept-${length}`, largest(length) * KEPT_BYTES));
+      kept.set(length, make(`kept-${length}`, largest(length) * bytes.kept));
     }
     const most = largest(1);
-    const other = [0, 1].map((i) => make(`other-${i}`, most * OTHER_BYTES));
-    const arriving = [0, 1].map((i) => make(`arriving-${i}`, most * ARRIVING_BYTES));
+    const other = [0, 1].map((i) => make(`other-${i}`, most * bytes.other));
+    const arriving = [0, 1].map((i) => make(`arriving-${i}`, most * bytes.arriving));
     /** Neighbouring levels never share a buffer. */
     const turn = (pair: readonly GPUBuffer[], length: number): GPUBuffer =>
       pair[Math.log2(length) % 2]!;
@@ -163,6 +214,12 @@ export class LightSolver {
       const cones = make(`cones-${axis}`, table.byteLength, STORAGE | COPY_DST);
       device.queue.writeBuffer(cones, 0, table);
       const [flat, steep] = stepLengths(q);
+      let edge = unused;
+      if (this.outside !== null) {
+        const size = 4 * (2 * table.length + 2 * cols + 2 * (rows + 1));
+        edge = make(`outside-${axis}`, size, STORAGE | COPY_DST);
+        this.outside.push(edge);
+      }
 
       const add = (
         entryPoint: EntryPoint,
@@ -175,7 +232,7 @@ export class LightSolver {
         const params = make(`params`, PARAMS_SIZE, UNIFORM | COPY_DST);
         const data = new ArrayBuffer(PARAMS_SIZE);
         const longest = 2 * length === cols ? 1 : 0;
-        new Int32Array(data).set([length, axis, cols, rows, count, longest, coneOffset(parent), 0]);
+        new Int32Array(data).set([length, axis, cols, rows, count, longest, coneOffset(parent), table.length]);
         // HALF a step each: a ray crossing a column is half in the pixel it enters
         // by and half in the one it leaves by.
         new Float32Array(data).set([0.5 * flat, 0.5 * steep, step, across], 8);
@@ -194,7 +251,7 @@ export class LightSolver {
         });
       };
 
-      const scene = { 0: this.scene, 1: this.vectors };
+      const scene = { 0: this.scene, 1: this.vectors, 12: edge };
       for (let length = 2; length <= cols; length *= 2) {
         const below = length === 2 ? null : length / 2;
         add('up', length, rayCount(cols, rows, length), {
@@ -225,11 +282,10 @@ export class LightSolver {
         4: cones,
         9: turn(arriving, 1),
         11: this.result,
+        13: this.outsideResult,
       });
     });
 
-    this.bytes = this.buffers.reduce((sum, b) => sum + b.size, 0);
-    this.setFrame(false);
   }
 
   /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
@@ -255,6 +311,6 @@ export class LightSolver {
   }
 
   destroy(): void {
-    for (const buffer of this.buffers) buffer.destroy();
+    for (const buffer of [...this.buffers, ...this.rayBuffers]) buffer.destroy();
   }
 }
