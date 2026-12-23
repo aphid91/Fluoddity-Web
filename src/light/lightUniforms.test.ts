@@ -1,3 +1,4 @@
+import { LIGHT_DISPLAY_FIELDS } from './lightDisplay.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -120,6 +121,8 @@ test('only a light setting counts as a light change', () => {
   const p = DEFAULT_PREFERENCES;
   assert.equal(lightSettingsDiffer(p, { ...p, brightness: 1 }), false);
   for (const key of LIGHT_FIELDS) {
+    // The tone is put on afterwards, by the assembler, which runs on held frames too.
+    if (LIGHT_DISPLAY_FIELDS.has(key)) continue;
     assert.equal(lightSettingsDiffer(p, { ...p, [key]: p[key] + 1 }), true, key);
   }
 });

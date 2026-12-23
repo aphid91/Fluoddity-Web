@@ -30,6 +30,7 @@ import type { Status } from '../../orchestrator/commands.ts';
 import type { ControlBinding } from '../controls.ts';
 import { type SectionContext, type SectionHandle } from './section.ts';
 import { buildDrawingSection } from './drawingSection.ts';
+import { buildLightSection } from './lightSection.ts';
 import { buildPreferencesSection } from './preferencesSection.ts';
 import { buildProjectSection } from './projectSection.ts';
 import {
@@ -62,6 +63,12 @@ import { type CameraSectionOptions, buildCameraSection } from './cameraSection.t
 export const PROJECT_TAB = 'project';
 export const PREFS_TAB = 'preferences';
 export const DRAWING_TAB = 'drawing';
+/**
+ * The Light settings, just left of Video. Always built, and its button shown only
+ * in Light view: `L` flips that at any moment, and a rebuild would fold every
+ * open group.
+ */
+export const LIGHT_TAB = 'light';
 export const RECORDING_TAB = 'recording';
 /**
  * Project Link Settings. **A SISTER TO RECORDING CONTROLS**, and built on the
@@ -79,6 +86,7 @@ export type SettingsTab =
   | typeof PROJECT_TAB
   | typeof PREFS_TAB
   | typeof DRAWING_TAB
+  | typeof LIGHT_TAB
   | typeof RECORDING_TAB
   | typeof LINK_TAB
   | typeof CAMERA_TAB;
@@ -105,6 +113,7 @@ const TAB_FULL_NAME: Record<SettingsTab, string> = {
   [PROJECT_TAB]: 'Project',
   [PREFS_TAB]: 'Preferences',
   [DRAWING_TAB]: 'Drawing Controls',
+  [LIGHT_TAB]: 'Light',
   [RECORDING_TAB]: 'Recording Controls',
   [LINK_TAB]: 'Project Link Settings',
   [CAMERA_TAB]: 'Camera Controls',
@@ -122,6 +131,10 @@ const TAB_HELP: Record<SettingsTab, string> = {
   [DRAWING_TAB]:
     'Editor settings for shove and barrier brushes. Persistent; not ' +
     'saved/loaded with projects or checkpoints.',
+  [LIGHT_TAB]:
+    'Settings for the Radiance Cascades view, which this tab comes and goes with. ' +
+    'Persistent; not saved/loaded with projects or checkpoints, but presets keep ' +
+    'them and a project link can carry them.',
   [RECORDING_TAB]:
     'Editor settings for video recording and export. Persistent; not ' +
     'saved/loaded with projects or checkpoints.',
@@ -216,7 +229,16 @@ export function buildSettingsSection(
   (prefsFolder.element as HTMLElement).dataset['section'] = PREFS_TAB;
   (drawingFolder.element as HTMLElement).dataset['section'] = DRAWING_TAB;
 
-  const prefs = buildPreferencesSection(prefsFolder, status, ctx);
+  const lightFolder = folder.addFolder({ title: 'Light', expanded: true });
+  hideFolderTitle(lightFolder);
+  (lightFolder.element as HTMLElement).dataset['section'] = LIGHT_TAB;
+  let lightShown = status.camMode === 'light';
+
+  const prefs = buildPreferencesSection(prefsFolder, status, ctx, () => {
+    setLightShown(true);
+    setActiveTab(LIGHT_TAB);
+  });
+  const light = buildLightSection(lightFolder, status, ctx);
   const drawing = buildDrawingSection(drawingFolder, status, ctx);
 
   // The third tab exists only while Export Video is ticked -- see the parameter.
@@ -277,6 +299,7 @@ export function buildSettingsSection(
   // FIRST when it exists -- see `PROJECT_TAB`.
   if (projectFolder !== null) tabs.push([PROJECT_TAB, 'Project']);
   tabs.push([PREFS_TAB, 'Preferences'], [DRAWING_TAB, 'Draw']);
+  tabs.push([LIGHT_TAB, 'Light']);
   if (recordingFolder !== null) tabs.push([RECORDING_TAB, 'Video']);
   // LAST, beside Video: the two are the optional pair, both summoned from the
   // Share menu, and keeping them adjacent means the strip's first buttons never
@@ -333,7 +356,7 @@ export function buildSettingsSection(
     // panel remembers `activeTab` across rebuilds, so un-ticking Export Video
     // while its tab is in front asks for exactly this -- and without the
     // fallback every folder would hide and the panel would go blank.
-    active = buttons.has(tab) ? tab : PREFS_TAB;
+    active = buttons.has(tab) && (tab !== LIGHT_TAB || lightShown) ? tab : PREFS_TAB;
     if (projectFolder !== null) {
       (projectFolder.element as HTMLElement).style.display =
         active === PROJECT_TAB ? '' : 'none';
@@ -342,6 +365,8 @@ export function buildSettingsSection(
       active === PREFS_TAB ? '' : 'none';
     (drawingFolder.element as HTMLElement).style.display =
       active === DRAWING_TAB ? '' : 'none';
+    (lightFolder.element as HTMLElement).style.display =
+      active === LIGHT_TAB ? '' : 'none';
     if (recordingFolder !== null) {
       (recordingFolder.element as HTMLElement).style.display =
         active === RECORDING_TAB ? '' : 'none';
@@ -367,6 +392,12 @@ export function buildSettingsSection(
     // which it always is.
     buttons.get(active)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  function setLightShown(shown: boolean): void {
+    lightShown = shown;
+    buttons.get(LIGHT_TAB)!.hidden = !shown;
+    if (!shown && active === LIGHT_TAB) setActiveTab(PREFS_TAB);
+  }
+  setLightShown(lightShown);
   setActiveTab(active);
 
   return {
@@ -383,6 +414,7 @@ export function buildSettingsSection(
       ...(projectSection?.bindings ?? []),
       ...prefs.bindings,
       ...drawing.bindings,
+      ...light.bindings,
     ] as readonly ControlBinding[],
     refresh: (s, input) => {
       // EVERY tab, including the ones nobody can see. Refreshing only the active
@@ -394,6 +426,8 @@ export function buildSettingsSection(
       projectSection?.refresh(s, input);
       prefs.refresh(s, input);
       drawing.refresh(s, input);
+      light.refresh(s, input);
+      if ((s.camMode === 'light') !== lightShown) setLightShown(!lightShown);
       // Recording's refresh drives the export button's progress label, which
       // must keep counting while the user reads a different tab.
       recordingSection?.refresh(s, input);

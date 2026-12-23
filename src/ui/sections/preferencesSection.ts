@@ -23,9 +23,10 @@
 import type { FolderApi } from 'tweakpane';
 import type { Status } from '../../orchestrator/commands.ts';
 import { type ControlBinding, addControl } from '../controls.ts';
-import { PREFS, grouped, settingFor } from '../settingsSpec.ts';
+import { PREFS, grouped } from '../settingsSpec.ts';
 import { addAdvancedToggle } from '../advancedToggle.ts';
-import { type LightPresetControl, addLightPresets } from '../lightPresetControl.ts';
+import { REPLACED_BY_LIGHT } from '../../light/lightDisplay.ts';
+import { isLightGroup } from './lightSection.ts';
 import { spanRow } from '../spanRow.ts';
 import { type SectionContext, type SectionHandle, bindingsOnly } from './section.ts';
 
@@ -33,11 +34,12 @@ export function buildPreferencesSection(
   folder: FolderApi,
   status: Status,
   ctx: SectionContext,
+  /** Bring the Light tab forward. */
+  openLight: () => void = () => {},
 ): SectionHandle {
   const bindings: ControlBinding[] = [];
   /** Set by the calibrate button, so `refresh` can keep its label current. */
   let paintCalibrateButton: (() => void) | null = null;
-  let lightPresets: LightPresetControl | null = null;
   /**
    * The archive buttons' blades, hidden while Strong Logging is off.
    *
@@ -54,30 +56,15 @@ export function buildPreferencesSection(
    * expansion state to change a class.
    */
   const archiveButtons: { hidden: boolean }[] = [];
-  /** The Light groups, hidden whole while another view is showing. */
-  const lightFolders: FolderApi[] = [];
   let paintLightToggle: ((on: boolean) => void) | null = null;
 
   // FIRST, above the groups it governs. See `projectSection.ts`.
   addAdvancedToggle(folder, 'advancedPreferences', ctx);
 
   for (const [group, settings] of grouped(ctx.advanced, [PREFS])) {
+    if (isLightGroup(group)) continue; // Those are the Light tab's.
     const sub = folder.addFolder({ title: group || 'Settings', expanded: true });
     (sub.element as HTMLElement).dataset['group'] = group;
-    if (group.startsWith('Light')) lightFolders.push(sub);
-    // Above the sliders it moves, all of them at once.
-    if (group === 'Light') {
-      lightPresets = addLightPresets(sub, {
-        editable: ctx.advanced,
-        apply: (chosen) => {
-          for (const [field, value] of Object.entries(chosen)) {
-            const setting = settingFor(PREFS, field);
-            if (setting !== null) ctx.send({ kind: 'editSetting', setting, value });
-          }
-        },
-        help: (element, title, body) => ctx.tooltip.attach(element, { title, body }),
-      });
-    }
     for (const setting of settings) {
       bindings.push(addControl(sub, setting, status, ctx));
 
@@ -114,8 +101,7 @@ export function buildPreferencesSection(
         archiveButtons.push(addClearArchiveButton(sub, ctx.clearArchive));
       }
     }
-    // Last in Display, so directly above the Light groups it opens.
-    if (group === 'Display') paintLightToggle = addLightToggle(sub, ctx);
+    if (group === 'Display') paintLightToggle = addLightToggle(sub, ctx, openLight);
   }
 
   const inner = bindingsOnly(bindings);
@@ -128,11 +114,12 @@ export function buildPreferencesSection(
       paintCalibrateButton?.();
       const lit = s.camMode === 'light';
       paintLightToggle?.(lit);
-      for (const light of lightFolders) {
-        if (light.hidden !== !lit) light.hidden = !lit;
+      for (const binding of bindings) {
+        if (!REPLACED_BY_LIGHT.has(binding.setting.field)) continue;
+        for (const blade of binding.blades) {
+          if (blade.disabled !== lit) blade.disabled = lit;
+        }
       }
-      // Empty while the panel is shut; see below.
-      if ('lightRatio' in s.editPrefs) lightPresets?.refresh(s.editPrefs);
 
       // **READ FROM `editPrefs`, WHICH IS EMPTY WHILE THE PANEL IS SHUT** -- the
       // deliberate optimization in `settingsSources`. That makes the buttons
@@ -156,7 +143,11 @@ export function buildPreferencesSection(
  * Not a registry entry, because it is not a preference: which view is showing
  * belongs to the camera, and `L` and the View menu change it too.
  */
-function addLightToggle(folder: FolderApi, ctx: SectionContext): (on: boolean) => void {
+function addLightToggle(
+  folder: FolderApi,
+  ctx: SectionContext,
+  openLight: () => void,
+): (on: boolean) => void {
   const isOn = (): boolean => ctx.status().camMode === 'light';
   const view = { on: isOn() };
   const blade = folder.addBinding(view, 'on', { label: 'Enable Radiance Cascades' });
@@ -165,12 +156,14 @@ function addLightToggle(folder: FolderApi, ctx: SectionContext): (on: boolean) =
     title: 'Enable Radiance Cascades (L)',
     body:
       '(Expensive) Light View: particles glow, cast shadows and light each other. ' +
-      'Its settings appear below while it is on',
+      'Its settings, with a brightness, tonemap and bloom of their own, are in the ' +
+      'Light tab while it is on',
   });
   blade.on('change', (ev) => {
     // The command is a toggle, so it is sent only on a disagreement.
     if (ctx.isRefreshing() || ev.value === isOn()) return;
     ctx.send({ kind: 'toggleLightView' });
+    if (ev.value) openLight();
   });
   return (on) => {
     if (view.on === on) return;

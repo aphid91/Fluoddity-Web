@@ -1,3 +1,4 @@
+import { LIGHT_DISPLAY_FIELDS } from './lightDisplay.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -28,7 +29,7 @@ const OURS = BUILT_IN_PRESETS.map((p) => p.name);
 const NOW = { ...lightFieldsOf(DEFAULT_PREFERENCES), lightHaze: 0.77, lightQuality: 2 };
 
 test('a preset holds every Light setting there is', () => {
-  assert.equal(LIGHT_FIELDS.length, Object.keys(lightSettingsFrom(DEFAULT_PREFERENCES)).length);
+  assert.equal(LIGHT_FIELDS.length, Object.keys(lightSettingsFrom(DEFAULT_PREFERENCES)).length + LIGHT_DISPLAY_FIELDS.size);
   const inGroup = SETTINGS.filter((s) => s.group.startsWith('Light')).map((s) => s.field);
   assert.deepEqual([...LIGHT_FIELDS].sort(), inGroup.sort());
   assert.ok(LIGHT_FIELDS.every((k) => PREFERENCE_KEYS.includes(k)));

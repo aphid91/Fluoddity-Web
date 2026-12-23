@@ -226,6 +226,7 @@ export const VIEW_PREF_FIELDS = [
   'advancedProject',
   'advancedPreferences',
   'advancedDrawing',
+  'advancedLight',
   'physicsSliderOpen',
 ] as const;
 export type ViewPrefField = (typeof VIEW_PREF_FIELDS)[number];
@@ -826,6 +827,7 @@ export interface Status {
   readonly advancedProject: boolean;
   readonly advancedPreferences: boolean;
   readonly advancedDrawing: boolean;
+  readonly advancedLight: boolean;
 }
 
 /**

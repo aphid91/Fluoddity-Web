@@ -997,8 +997,71 @@ export const SETTINGS: readonly Setting[] = [
   }),
 
   // ================= PREFERENCES: Light =================
-  // Light view only. The studio hides every group named Light* in the other views
-  // (`preferencesSection.ts`); Sand does not, so each help text still says so.
+  // Light view only. The studio keeps every group named Light* in the Light tab
+  // (`lightSection.ts`); Sand lists them with the rest, so each help text says so.
+  //
+  // The first five replace the Display settings of the same names while Light view
+  // is showing (`light/lightDisplay.ts`).
+  setting({
+    field: 'lightBrightness',
+    label: 'Light Brightness',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.1,
+    hi: 4.0,
+    help: '(Light View) The brightness of the whole picture, in place of Brightness.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightTonemapSoftness',
+    label: 'Light Tonemap Softness',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.1,
+    hi: 5.0,
+    help:
+      '(Light View) How strongly highlights are held back, in place of Tonemap ' +
+      'Softness. High values have less contrast between bright and dim.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightBloom',
+    label: 'Light Bloom',
+    tier: BASIC,
+    source: PREFS,
+    kind: GATED,
+    lo: 0.0,
+    hi: 0.5,
+    gateOn: 0.1,
+    help: '(Light View) A halo around over-bright regions, in place of Bloom.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightBloomThreshold',
+    label: 'Bloom Threshold',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 2.0,
+    help: '(Light View) The brightness above which bloom is applied.',
+    group: 'Light',
+    revealsOn: 'lightBloom',
+  }),
+  setting({
+    field: 'lightBloomRadius',
+    label: 'Bloom Radius',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.1,
+    hi: 1.0,
+    help: '(Light View) The size of the bloom halo.',
+    group: 'Light',
+    revealsOn: 'lightBloom',
+  }),
   setting({
     field: 'lightStrength',
     label: 'Light Strength',

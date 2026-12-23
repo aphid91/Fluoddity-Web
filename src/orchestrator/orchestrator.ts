@@ -55,6 +55,7 @@ import {
   type ReticleStyle,
 } from '../assembler/assemblerUniforms.ts';
 import { lightSettingsDiffer, lightSettingsFrom } from '../light/lightUniforms.ts';
+import { displayFor } from '../light/lightDisplay.ts';
 import { Camera } from '../camera/camera.ts';
 import {
   CAM_BRUSH_SWATCH_COUNT,
@@ -1063,7 +1064,7 @@ export class Orchestrator implements CommandBus {
         pan: this.camera.state.pan,
         zoom: this.camera.state.zoom,
       },
-      this.prefs,
+      displayFor(this.prefs, this.camera.state.mode),
       this.overlayState(),
     );
 
@@ -1152,7 +1153,7 @@ export class Orchestrator implements CommandBus {
           pan: this.camera.state.pan,
           zoom: this.camera.state.zoom,
         },
-        this.prefs,
+        displayFor(this.prefs, this.camera.state.mode),
         {
           ...NO_OVERLAYS,
           // The SAME rule the screen pass uses (`overlayState`), so a recording
@@ -3428,6 +3429,7 @@ export class Orchestrator implements CommandBus {
       advancedProject: this.prefs.advancedProject,
       advancedPreferences: this.prefs.advancedPreferences,
       advancedDrawing: this.prefs.advancedDrawing,
+      advancedLight: this.prefs.advancedLight,
 
       ...this.settingsSources(),
     };

@@ -50,6 +50,7 @@ const HELP: Record<AdvancedField, string> = {
   advancedProject: 'Show/Hide the advanced project settings',
   advancedPreferences: 'Show/Hide the advanced preferences settings',
   advancedDrawing: 'Show/Hide the advanced drawing controls settings',
+  advancedLight: 'Show/Hide the advanced light settings',
 };
 
 /**

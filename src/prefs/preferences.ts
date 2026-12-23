@@ -208,6 +208,16 @@ export interface Preferences {
   /** How opaque painted walls are, and how brightly they glow. */
   readonly lightWalls: number;
   readonly lightWallGlow: number;
+  /**
+   * Light view's own exposure, tone curve and bloom, which stand in for the ones
+   * above while it is showing (`light/lightDisplay.ts`). Bloom is off at 0, so
+   * that every Light setting is a number and fits in a link.
+   */
+  readonly lightBrightness: number;
+  readonly lightTonemapSoftness: number;
+  readonly lightBloom: number;
+  readonly lightBloomThreshold: number;
+  readonly lightBloomRadius: number;
 
   // --- drawing (the Draw tool; the field itself arrives in Step 9) ---
   /** Airbrush gaussian sigma, in aspect-corrected canvas uv. */
@@ -400,6 +410,7 @@ export interface Preferences {
   readonly advancedProject: boolean;
   readonly advancedPreferences: boolean;
   readonly advancedDrawing: boolean;
+  readonly advancedLight: boolean;
 
   /**
    * Which layout to build: 0 auto, 1 always touch, 2 always desktop.
@@ -538,6 +549,11 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightMoonlight: 0.5,
   lightWalls: 1.0,
   lightWallGlow: 0,
+  lightBrightness: 2.0,
+  lightTonemapSoftness: 2.5,
+  lightBloom: 0,
+  lightBloomThreshold: 0.2,
+  lightBloomRadius: 1.0,
   drawSize: 0.01,
   drawPower: 2.5,
   // Out/Diverge -- index 0 in BRUSH_MODES. THE DEFAULT IN EVERY TOOL, and the
@@ -569,6 +585,7 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   advancedProject: false,
   advancedPreferences: false,
   advancedDrawing: false,
+  advancedLight: false,
   // AUTO. Detection is right for almost everyone, and the two overrides are
   // there for when it is not -- see the interface.
   mobileMode: 0,
@@ -645,6 +662,11 @@ export const PREFERENCE_KINDS = {
   lightMoonlight: 'float',
   lightWalls: 'float',
   lightWallGlow: 'float',
+  lightBrightness: 'float',
+  lightTonemapSoftness: 'float',
+  lightBloom: 'float',
+  lightBloomThreshold: 'float',
+  lightBloomRadius: 'float',
   drawSize: 'float',
   drawPower: 'float',
   // An INDEX into `BRUSH_MODES`, so 'int' -- the same reasoning as `mobileMode`
@@ -666,6 +688,7 @@ export const PREFERENCE_KINDS = {
   advancedProject: 'bool',
   advancedPreferences: 'bool',
   advancedDrawing: 'bool',
+  advancedLight: 'bool',
   // An INDEX into `MOBILE_MODES`, so 'int' -- see the interface for why this is
   // not a string. `coerce` truncates, and an out-of-range index degrades to
   // AUTO at the one place that reads it (`mobileModeFromValue`).
@@ -796,7 +819,15 @@ export function loadPreferences(
     return DEFAULT_PREFERENCES;
   }
 
-  const parsed = upgradeLight(data as Record<string, unknown>);
+  // Light view used to share the plain view's exposure, and its tab the Advanced
+  // checkbox of Preferences, so preferences from then start from those.
+  const { brightness, tonemapSoftness, advancedPreferences } = data as Record<string, unknown>;
+  const parsed = {
+    ...(brightness === undefined ? {} : { lightBrightness: brightness }),
+    ...(tonemapSoftness === undefined ? {} : { lightTonemapSoftness: tonemapSoftness }),
+    ...(advancedPreferences === undefined ? {} : { advancedLight: advancedPreferences }),
+    ...upgradeLight(data as Record<string, unknown>),
+  };
   const result: Record<string, unknown> = { ...DEFAULT_PREFERENCES };
   const rejected: string[] = [];
   for (const [key, value] of Object.entries(parsed)) {

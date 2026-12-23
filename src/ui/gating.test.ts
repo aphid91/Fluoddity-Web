@@ -175,14 +175,15 @@ const GATED_SETTINGS = SETTINGS.filter((s) => isGated(s));
 
 // Cohort Fences was the sixth. It is a plain BOOL now: its radius is derived
 // from the cohort count rather than dialled, so there is no slider left to gate.
-test('there are exactly eight gated controls', () => {
-  assert.equal(GATED_SETTINGS.length, 8);
+test('there are exactly nine gated controls', () => {
+  assert.equal(GATED_SETTINGS.length, 9);
   assert.deepEqual(
     GATED_SETTINGS.map((s) => s.field).sort(),
     [
       'hazardRate',
-      // The three parts of Light view that cost nothing while they are off.
+      // The parts of Light view that cost nothing while they are off.
       'lightBar',
+      'lightBloom',
       'lightBounce',
       'lightSun',
       'motionBlurSamples',

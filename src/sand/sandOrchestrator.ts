@@ -34,6 +34,7 @@
 import type { Assembler } from '../assembler/assembler.ts';
 import type { Camera } from '../camera/camera.ts';
 import { lightSettingsFrom } from '../light/lightUniforms.ts';
+import { displayFor } from '../light/lightDisplay.ts';
 import type { CameraMode } from '../camera/cameraState.ts';
 import type { RenderTargets } from '../app/renderTargets.ts';
 import type { StrafeField } from '../strafeField/strafeField.ts';
@@ -1797,7 +1798,7 @@ export class SandOrchestrator {
           : { from: this.lineAnchor, to: worldToUv(cursor, this.system.canvasSize) },
     };
 
-    this.assembler.present(encoder, this.camera.result(), target, view, prefs, overlays);
+    this.assembler.present(encoder, this.camera.result(), target, view, displayFor(prefs, this.camera.state.mode), overlays);
   }
 
   destroy(): void {
