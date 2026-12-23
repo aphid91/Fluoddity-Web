@@ -129,6 +129,10 @@
         touch-action: none;
       }
 
+      /* A playing script has the screen to itself (`ui/panel.ts`). Whatever is
+         said about it still shows. */
+      .fluoddity-playing > :not(#app, #fluoddity-toast, #gpu-error) { display: none !important; }
+
       /* #gpu-error styles itself inline -- see showUnavailableOverlay. */
 
       /* The settings panel's tab strip scrolls horizontally when its buttons

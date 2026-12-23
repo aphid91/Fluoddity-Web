@@ -43,6 +43,7 @@
  * strictly stronger than the tuple of key names it replaces.
  */
 
+import type { Scripting } from '../script/script.ts';
 import type { SavedConfig } from '../config/persistence.ts';
 import type { PickResult } from '../particleSystem/pick.ts';
 import type { Setting } from '../ui/settingsSpec.ts';
@@ -317,6 +318,14 @@ export interface CheckpointView {
  * the caller has to handle, for no gain. See `orchestrator.ts`'s storage cases.
  */
 export type Command =
+  /** Change the project's script, or how it is played. Not undoable. */
+  | { readonly kind: 'editScripting'; readonly change: Partial<Scripting> }
+  /** Start recording a script, or finish the one being recorded. */
+  | { readonly kind: 'recordScript' }
+  | { readonly kind: 'playScript' }
+  /** Take back the last change to the script itself. */
+  | { readonly kind: 'undoScript' }
+  | { readonly kind: 'stopScript' }
   // --- simple ---
   | { readonly kind: 'reset' }
   | { readonly kind: 'togglePause' }
@@ -828,6 +837,14 @@ export interface Status {
   readonly advancedPreferences: boolean;
   readonly advancedDrawing: boolean;
   readonly advancedLight: boolean;
+
+  /** The project's script. The same object until it changes. */
+  readonly scripting: Scripting;
+  readonly canUndoScript: boolean;
+  /** How far a recording has got, or null while none is running. */
+  readonly scriptRecording: { readonly ticks: number; readonly events: number } | null;
+  /** Where a playing script is, or null. While `video`, only the video ends it. */
+  readonly scriptPlaying: { readonly tick: number; readonly video: boolean } | null;
 }
 
 /**
@@ -884,6 +901,9 @@ export interface CommandBus {
    * these bytes mean and this is only the thing that carries them.
    */
   projectDocument(): unknown;
+
+  /** The project's script, for a link that is to have it. Null when there is none. */
+  scriptDocument(): unknown | null;
 
   /**
    * The live editor preferences.

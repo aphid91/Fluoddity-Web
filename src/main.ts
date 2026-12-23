@@ -24,7 +24,7 @@ import { enablePassTimer, passTimings } from './gpu/passTimer.ts';
 import { createSurface, type Surface } from './app/surface.ts';
 import { CAMERA_MODES, type CameraMode } from './camera/cameraState.ts';
 import { type SavedConfig, fromDocument } from './config/persistence.ts';
-import { SHARED_LINK_NAME, decodeShareLink } from './config/shareLink.ts';
+import { SCRIPT_PREFIX, SHARED_LINK_NAME, decodeShareLink } from './config/shareLink.ts';
 import {
   describeChanges,
   hasProposedSettings,
@@ -99,6 +99,31 @@ function gpuTimingLines(): string[] {
     `gpu total    ${t.total.toFixed(2)} ms`,
     ...t.passes.map(([label, ms]) => `  ${label.padEnd(17)}${ms.toFixed(2)} ms`),
   ];
+}
+
+/**
+ * Whatever the user does while a script plays ends it, and does nothing else: it was
+ * aimed at a picture that is about to be put back. Space, which pauses, is let by.
+ *
+ * In the capture phase on `window`, and before anything else listens there, so that
+ * no other handler has seen it.
+ */
+function endScriptOnInput(orchestrator: Orchestrator): void {
+  const end = (ev: Event): void => {
+    if (!orchestrator.isScriptPlaying) return;
+    if (ev instanceof KeyboardEvent) {
+      if (ev.code === 'Space') return;
+      // The browser's own, and keys that do nothing here.
+      if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (/^(Shift|Control|Alt|Meta|CapsLock|F\d+|PrintScreen|Audio.*|Media.*)$/.test(ev.key)) return;
+    }
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    orchestrator.dispatch({ kind: 'stopScript' });
+  };
+  for (const type of ['pointerdown', 'wheel', 'keydown', 'contextmenu']) {
+    window.addEventListener(type, end, { capture: true, passive: false });
+  }
 }
 
 async function start(): Promise<void> {
@@ -233,6 +258,7 @@ async function start(): Promise<void> {
     // drives the page by URL, so this is how an automated check reaches a
     // preset without synthesizing a click on a panel button.
     ...(params.has('preset') ? { presetName: params.get('preset') ?? undefined } : {}),
+    ...(urlOptions.presentName !== null ? { presetName: urlOptions.presentName } : {}),
     ...(openWith !== undefined ? { openWith } : {}),
     // `?name=`. Display only, and applies on every path -- see the option.
     ...(urlOptions.name !== null ? { projectName: urlOptions.name } : {}),
@@ -417,6 +443,21 @@ async function start(): Promise<void> {
     }
   };
 
+  /**
+   * `?present`, or a link with a script in it: play as soon as the visitor is through
+   * whatever came first. Once, since the splash can be opened again from Help.
+   */
+  let showWaiting =
+    urlOptions.present || (openWith?.saved.scripting?.enabled === true && openWith.saved.scripting.script !== null);
+  const startShow = (): void => {
+    if (!showWaiting) return;
+    showWaiting = false;
+    orchestrator.dispatch({ kind: 'playScript' });
+    if (orchestrator.status().scriptPlaying === null) {
+      panel?.notify('This project has no script to play.', 'error');
+    }
+  };
+
   // **DECLARED BEFORE THE PANEL, WHICH IS WHAT STARTS CALIBRATION.** The ladder
   // assigns this from inside `runCalibration` below, and that runs during
   // `new Panel(...)` -- so the declaration cannot sit beside the frame loop that
@@ -455,7 +496,7 @@ async function start(): Promise<void> {
         ...(urlOptions.splash !== null ? { splashVariant: urlOptions.splash } : {}),
         // The URL settings prompt waits for this. See `askForSettings`.
         onSplashClosed: () => {
-          void askForSettings();
+          void askForSettings().then(startShow);
         },
         // THE APP OPENS ON THE PICTURE. The panels are two 320px columns of
         // controls over a piece whose whole point is being looked at, and the
@@ -499,6 +540,8 @@ async function start(): Promise<void> {
             const { VideoRecorder } = await import('./recorder/recorder.ts');
             const recorder = await VideoRecorder.start(device, settings, file);
             orchestrator.setRecorder(recorder);
+            // The recorder is there first: the script plays for it, a frame at a time.
+            if (settings.followScript) orchestrator.playScript({ speed: settings.scriptSpeed });
             return recorder;
           },
           finish: async (recorder) => {
@@ -697,7 +740,14 @@ async function start(): Promise<void> {
   //
   // `void`: the prompt resolves whenever the user answers, and the frame loop
   // below must start regardless. Nothing after this awaits it.
-  if (panel !== null && !panel.splashVisible) void askForSettings();
+  // The script is the end of a link, so a link cut short can still have its project.
+  if (openWith !== undefined && window.location.hash.includes(SCRIPT_PREFIX) && !showWaiting) {
+    panel?.notify('The script in that link could not be read. It was most likely cut short.', 'error');
+  }
+
+  if (panel === null) startShow();
+  // A first visit has the splash up in a moment, for calibration.
+  else if (!panel.splashVisible && !firstVisit) void askForSettings().then(startShow);
 
   // --- input (Step 8) --------------------------------------------------------
   // Every listener lives in `ui/inputBinding.ts`; what comes back is a tracker
@@ -706,6 +756,8 @@ async function start(): Promise<void> {
   // (`ui.py:471-473`). `panelOpen` follows it through the `onHiddenChange`
   // above, where every route -- this key, the Editor menu item and the
   // corner gear -- converges, so this handler no longer sets it itself.
+  endScriptOnInput(orchestrator);
+
   const input = bindInput({
     surface,
     dispatch: (command) => orchestrator.dispatch(command),
@@ -845,7 +897,12 @@ async function start(): Promise<void> {
   // `browserCheck.mjs` compares screenshots, and a run whose world size depends
   // on the runner's GPU would make every one of those comparisons meaningless.
   // It is handled at construction, by withholding `runCalibration` entirely.
-  if (firstVisit) void panel?.calibrate();
+  if (firstVisit) {
+    void panel?.calibrate().then(() => {
+      // A presentation is not the place for a welcome: on with the show.
+      if (urlOptions.present) panel?.closeSplash();
+    });
+  }
 
   const overlay = createDebugOverlay();
   // Per-pass GPU timings ride along with `?debug`; see passTimer.ts.

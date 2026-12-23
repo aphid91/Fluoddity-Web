@@ -200,6 +200,14 @@ export class History {
     return 'appended';
   }
 
+  /**
+   * Change every state on the timeline in place, for what a project carries but
+   * undo leaves alone. Not a step, and not the end of a gesture.
+   */
+  replace(change: (project: Project) => Project): void {
+    this.states = this.states.map((s) => ({ ...s, project: change(s.project) }));
+  }
+
   /** True if this record should extend the previous entry. */
   private canCoalesce(key: CoalesceKey, now: number): boolean {
     return (

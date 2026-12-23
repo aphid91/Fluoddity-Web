@@ -78,6 +78,7 @@ check must reach before the first frame has to be here.
 | `?camera=trail\|particles\|light` | Camera mode. **The mode toggle is a test** — see below |
 | `?zoom=<z>`, `?pan=<x>,<y>` | Camera transform, set before the first frame |
 | `?nopanel` | Suppress the Tweakpane panel |
+| `?present=<name>` | Open a preset or save and play the script in it, after calibration on a first visit. Bare `?present` goes with `?preset` or a project link |
 
 - **`?camera` is the flip test.** `trail` and `particles` walk the same transform in
   opposite directions, so switching between them must not shift or mirror the
@@ -87,6 +88,10 @@ check must reach before the first frame has to be here.
 - **`?nopanel` exists for the visual A/B.** `--shot` is how the comparisons in
   this file were made, and a 320px panel over the right-hand third of the frame
   would change what those screenshots compare.
+- **`?present` is how to share a script too long for a link.** Record it, save the
+  project, use File → Export Saves as JSON, put the `.json` in `configs/`, run
+  `npm run sync:configs`, and link to `?present=<name>`. A project link with
+  Include Script ticked plays by itself and needs no flag.
 - **`?zoom` and `?pan` survived Step 8** rather than being made redundant by it.
   The wheel and WASD now move the view, but `browserCheck.mjs` drives the page
   by URL alone and cannot synthesize input, so these remain the only way to
@@ -217,6 +222,7 @@ errors, but only in a browser, so the Node suite would never have seen them.
 | `src/camera/` | `cameraState` (pan/zoom/mode), `blurSchedule` and `cameraUniforms` (pure leaves), and `camera.ts` |
 | `src/camera/shaders/` | `camera.wgsl` (TRAIL), `camBrush.wgsl` (PARTICLES), `accumulate.wgsl` |
 | `src/light/` | Light view, the camera's third mode: `lightMath` and `lightUniforms` (pure leaves), `lightSolver.ts`, `lightView.ts`, and `shaders/`. See ARCHITECTURE.md, "Light view". The method is from Orion Reed's [radiance](https://github.com/OrionReed/radiance) |
+| `src/script/` | Scripts: `script.ts` (what one is), `timeline.ts` (steps and seconds, smoothing), `scriptRecorder.ts`, `scriptPlayer.ts`, and how they are saved, edited and kept. All pure; the Orchestrator does what they say. See ARCHITECTURE.md, "Scripts" |
 | `src/assembler/` | `bloomChain` and `assemblerUniforms` (pure leaves), `bloom.ts`, `assembler.ts` |
 | `src/assembler/shaders/` | `bloomDownsample.wgsl`, `bloomUpsample.wgsl`, `frameAssembly.wgsl` |
 | `src/orchestrator/` | `orchestrator.ts` (the frame loop and the wiring), `commands.ts` (the typed boundary), and the three command modules the desktop's mixins became |

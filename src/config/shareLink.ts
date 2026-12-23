@@ -88,6 +88,7 @@
 // below goes through the two consts.
 import * as LZStringNS from 'lz-string';
 
+import { packScripting, unpackScripting } from '../script/scriptDocument.ts';
 import { ShareCodecError, decodeDocument, encodeDocument } from './shareCodec.ts';
 
 type LZStringApi = {
@@ -160,6 +161,9 @@ export const SHARE_HASH_KEY_BINARY = 'b';
 /** The literal prefixes, assembled once so encode and decode cannot disagree. */
 const PREFIX = `${SHARE_HASH_KEY}=`;
 const PREFIX_BINARY = `${SHARE_HASH_KEY_BINARY}=`;
+
+/** Between the project and its script, if the link has one. Neither payload has a `&`. */
+export const SCRIPT_PREFIX = '&s=';
 
 /**
  * Above this, warn -- never refuse.
@@ -259,8 +263,20 @@ export function encodeShareLink(document: unknown): string {
  * passed straight in.
  */
 export function decodeShareLink(hash: string): unknown | null {
-  const body = hash.startsWith('#') ? hash.slice(1) : hash;
+  const [body = '', script] = hash.replace(/^#/, '').split(SCRIPT_PREFIX);
+  const document = decodeProject(body);
+  if (document === null || script === undefined) return document;
+  try {
+    return { ...(document as object), scripting: unpackScripting(script) };
+  } catch (err: unknown) {
+    // The end of the link is what gets cut off, and the project came first.
+    console.warn(`The script in the share link could not be read: ${String(err)}`);
+    return document;
+  }
+}
 
+/** The project alone: everything before the script. */
+function decodeProject(body: string): unknown | null {
   // `startsWith`/`slice`, NEVER `URLSearchParams`. See trap 1 in the header.
   //
   // THE BINARY KEY IS TRIED FIRST because it is the only one anything writes
@@ -379,6 +395,9 @@ export function decodeShareText(text: string): unknown | null {
 export function buildShareUrl(
   loc: { readonly origin: string; readonly pathname: string; readonly search: string },
   document: unknown,
+  /** Its `scripting` block, when the link is to have it. */
+  scripting: unknown | null = null,
 ): string {
-  return `${loc.origin}${loc.pathname}${loc.search}${encodeShareLink(document)}`;
+  const script = scripting === null ? '' : SCRIPT_PREFIX + packScripting(scripting);
+  return `${loc.origin}${loc.pathname}${loc.search}${encodeShareLink(document)}${script}`;
 }

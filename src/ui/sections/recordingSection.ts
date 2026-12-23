@@ -39,7 +39,9 @@ import {
   MAX_PHYSICS_STEPS,
   MIN_DURATION,
   MIN_PHYSICS_STEPS,
+  MAX_SCRIPT_SPEED,
   MIN_RECORDING_DIM,
+  MIN_SCRIPT_SPEED,
   QUALITY_LABELS,
   QUALITY_PRESETS,
   type RecordingSettings,
@@ -48,6 +50,7 @@ import {
   loadRecordingSettings,
   physicsFrameCount,
   saveRecordingSettings,
+  scriptSpeedFrom,
   withDuration,
   withHeight,
   withLightPerSample,
@@ -57,6 +60,9 @@ import {
   withQuality,
   withWidth,
 } from '../../recorder/recordingSettings.ts';
+import type { Scripting } from '../../script/script.ts';
+import { scriptSeconds } from '../../script/scriptPlayer.ts';
+import { spanRow } from '../spanRow.ts';
 import { type SectionContext, type SectionHandle } from './section.ts';
 
 /** What the tab reports upward. The panel owns the recorder's lifecycle. */
@@ -70,6 +76,8 @@ export interface RecordingSectionOptions {
    * `refresh` rather than pushed, matching how every other section reads state.
    */
   readonly progress: () => { framesDone: number; framesTotal: number } | null;
+  /** A script is being recorded, so this is no time for a video. */
+  readonly busy: () => boolean;
   /**
    * The window size in device pixels, read fresh each time.
    *
@@ -508,6 +516,65 @@ export function buildRecordingSection(
   // then records for the chosen duration, and the file arrives at the end. A
   // user who read "Export" reasonably expected a save dialog and a finished
   // video, not a recording that has to run first.
+  // -- the project's script, while it has one ------------------------------------
+
+  const follow = { on: settings.followScript, speed: settings.scriptSpeed };
+  const followBlade = folder.addBinding(follow, 'on', { label: 'Follow Script' });
+  (followBlade.element as HTMLElement).dataset['setting'] = 'recording.followScript';
+  ctx.tooltip.attach(followBlade.element as HTMLElement, {
+    title: 'Follow Script',
+    body:
+      'Record the project’s script being played, from its start. The script sets the ' +
+      'physics rate, and Blur Samples is then the share of the steps that are drawn. ' +
+      'Your project and settings are put back afterwards',
+  });
+  followBlade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    settings = { ...settings, followScript: ev.value };
+    persist();
+  });
+  const speedBlade = folder.addBinding(follow, 'speed', {
+    label: 'Script Speed',
+    min: MIN_SCRIPT_SPEED,
+    max: MAX_SCRIPT_SPEED,
+    step: 0.25,
+  });
+  (speedBlade.element as HTMLElement).dataset['setting'] = 'recording.scriptSpeed';
+  ctx.tooltip.attach(speedBlade.element as HTMLElement, {
+    title: 'Script Speed',
+    body:
+      'Physics steps in a frame of video for each one the script was recorded with: a ' +
+      'script made at 5 comes out at 40 when this is 8. Everything in it still happens ' +
+      'at the same steps',
+  });
+  speedBlade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    settings = { ...settings, scriptSpeed: scriptSpeedFrom(ev.value) };
+    persist();
+  });
+  let scripting: Scripting | null = null;
+  const scriptLength = (): number =>
+    scripting?.script == null
+      ? 0
+      : scriptSeconds(scripting.script, scripting.smoothRate, settings.scriptSpeed);
+  const matchButton = folder.addButton({ title: 'Match Script Length' });
+  spanRow(matchButton.element as HTMLElement, 'recording.matchScript');
+  ctx.tooltip.attach(matchButton.element as HTMLElement, {
+    title: 'Match Script Length',
+    body: 'Sets Duration to the length of the script at this speed, rounded up',
+  });
+  matchButton.on('click', () => {
+    settings = withDuration(settings, Math.ceil(scriptLength()));
+    durationProxy.value = settings.duration;
+    durationBlade.refresh();
+    updateSummary();
+    persist();
+    if (scriptLength() > MAX_DURATION) {
+      matchButton.title = `The script is longer than ${String(MAX_DURATION)}s`;
+      setTimeout(() => (matchButton.title = 'Match Script Length'), 3000);
+    }
+  });
+
   const exportButton = folder.addButton({ title: 'Begin Recording' });
   (exportButton.element as HTMLElement).dataset['recording'] = 'export';
   ctx.tooltip.attach(exportButton.element as HTMLElement, {
@@ -548,6 +615,19 @@ export function buildRecordingSection(
       // control being touched, and watching it climb toward the target is how
       // the user knows when to pause. Both writes are guarded on an actual
       // change, so a paused simulation costs nothing.
+      scripting = s.scripting.enabled && s.scripting.script !== null ? s.scripting : null;
+      const following = scripting !== null && settings.followScript;
+      const show = (blade: BladeApi, shown: boolean): void => {
+        if (blade.hidden === shown) blade.hidden = !shown;
+      };
+      show(followBlade, scripting !== null);
+      show(speedBlade, following);
+      show(matchButton, following);
+      show(stepsBlade, !following);
+      for (const el of [summary, physics]) el.style.display = following ? 'none' : '';
+      const barred = opts.busy() && opts.progress() === null;
+      if (exportButton.disabled !== barred) exportButton.disabled = barred;
+
       updatePhysics(s.frameCount);
 
       // The button doubles as End Video while an export runs. One control rather

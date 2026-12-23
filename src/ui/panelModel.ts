@@ -47,6 +47,8 @@ export const TRANSPORT = 'transport';
 export const PROJECT = 'project';
 export const PREFERENCES = 'preferences';
 export const DRAWING = 'drawing';
+/** The project's script. A tab beside PROJECT, there while Scripting is ticked. */
+export const SCRIPTING = 'scripting';
 export const DEBUG = 'debug';
 /** The right panel's tabbed host. Owns PREFERENCES and DRAWING as its pages. */
 export const SETTINGS = 'settings';
@@ -56,6 +58,7 @@ export type SectionId =
   | typeof PROJECT
   | typeof PREFERENCES
   | typeof DRAWING
+  | typeof SCRIPTING
   | typeof DEBUG
   | typeof SETTINGS;
 
@@ -80,6 +83,7 @@ const LEFT_SECTIONS: readonly PanelSection[] = [
   // what shows in the instant between `addFolder` and the section building
   // into it.
   { id: PROJECT, title: 'Project', expanded: true },
+  { id: SCRIPTING, title: 'Scripting', expanded: true },
 ];
 
 /**

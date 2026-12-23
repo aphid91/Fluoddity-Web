@@ -33,6 +33,7 @@ import { buildDrawingSection } from './drawingSection.ts';
 import { buildLightSection } from './lightSection.ts';
 import { buildPreferencesSection } from './preferencesSection.ts';
 import { buildProjectSection } from './projectSection.ts';
+import { buildScriptingSection } from './scriptingSection.ts';
 import {
   type RecordingSectionHandle,
   type RecordingSectionOptions,
@@ -61,6 +62,8 @@ import { type CameraSectionOptions, buildCameraSection } from './cameraSection.t
  * the tab a user opens the panel to reach most often.
  */
 export const PROJECT_TAB = 'project';
+/** The project's script. Here on touch only, like Project, and beside it. */
+export const SCRIPTING_TAB = 'scripting';
 export const PREFS_TAB = 'preferences';
 export const DRAWING_TAB = 'drawing';
 /**
@@ -84,6 +87,7 @@ export const LINK_TAB = 'link';
 export const CAMERA_TAB = 'camera';
 export type SettingsTab =
   | typeof PROJECT_TAB
+  | typeof SCRIPTING_TAB
   | typeof PREFS_TAB
   | typeof DRAWING_TAB
   | typeof LIGHT_TAB
@@ -111,6 +115,7 @@ export type SettingsTab =
  */
 const TAB_FULL_NAME: Record<SettingsTab, string> = {
   [PROJECT_TAB]: 'Project',
+  [SCRIPTING_TAB]: 'Scripting',
   [PREFS_TAB]: 'Preferences',
   [DRAWING_TAB]: 'Drawing Controls',
   [LIGHT_TAB]: 'Light',
@@ -119,12 +124,17 @@ const TAB_FULL_NAME: Record<SettingsTab, string> = {
   [CAMERA_TAB]: 'Camera Controls',
 };
 
+export const SCRIPTING_HELP =
+  'Record a script and play it back. Saved with the project; a project link only ' +
+  'has it if you ask for it there.';
+
 const TAB_HELP: Record<SettingsTab, string> = {
   // THE ODD ONE OUT, and its help says so: everything on this page DOES travel
   // with the project, which is exactly what the other three promise not to do.
   [PROJECT_TAB]:
     'The project itself: what Save, share links and checkpoints capture. ' +
     'Unlike the other tabs, everything here travels with the project.',
+  [SCRIPTING_TAB]: SCRIPTING_HELP,
   [PREFS_TAB]:
     'Editor Settings: automatically tracked between sessions, but not ' +
     'saved/loaded with projects, share-urls or checkpoints',
@@ -212,10 +222,23 @@ export function buildSettingsSection(
   // editing.
   let projectFolder: FolderApi | null = null;
   let projectSection: SectionHandle | null = null;
+  let scriptingFolder: FolderApi | null = null;
+  let scriptingSection: SectionHandle | null = null;
+  let scriptingShown = status.scripting.enabled;
   if (project === true) {
     projectFolder = folder.addFolder({ title: 'Project', expanded: true });
     (projectFolder.element as HTMLElement).dataset['section'] = PROJECT_TAB;
-    projectSection = buildProjectSection(projectFolder, status, ctx);
+    projectSection = buildProjectSection(projectFolder, status, {
+      ...ctx,
+      openScripting: () => {
+        setScriptingShown(true);
+        setActiveTab(SCRIPTING_TAB);
+      },
+    });
+    scriptingFolder = folder.addFolder({ title: 'Scripting', expanded: true });
+    hideFolderTitle(scriptingFolder);
+    (scriptingFolder.element as HTMLElement).dataset['section'] = SCRIPTING_TAB;
+    scriptingSection = buildScriptingSection(scriptingFolder, status, ctx);
   }
 
   // Two sub-folders, built in tab order. Their TITLES are suppressed: the tab
@@ -298,6 +321,7 @@ export function buildSettingsSection(
   const tabs: (readonly [SettingsTab, string])[] = [];
   // FIRST when it exists -- see `PROJECT_TAB`.
   if (projectFolder !== null) tabs.push([PROJECT_TAB, 'Project']);
+  if (scriptingFolder !== null) tabs.push([SCRIPTING_TAB, 'Script']);
   tabs.push([PREFS_TAB, 'Preferences'], [DRAWING_TAB, 'Draw']);
   tabs.push([LIGHT_TAB, 'Light']);
   if (recordingFolder !== null) tabs.push([RECORDING_TAB, 'Video']);
@@ -356,10 +380,18 @@ export function buildSettingsSection(
     // panel remembers `activeTab` across rebuilds, so un-ticking Export Video
     // while its tab is in front asks for exactly this -- and without the
     // fallback every folder would hide and the panel would go blank.
-    active = buttons.has(tab) && (tab !== LIGHT_TAB || lightShown) ? tab : PREFS_TAB;
+    const there =
+      buttons.has(tab) &&
+      (tab !== LIGHT_TAB || lightShown) &&
+      (tab !== SCRIPTING_TAB || scriptingShown);
+    active = there ? tab : PREFS_TAB;
     if (projectFolder !== null) {
       (projectFolder.element as HTMLElement).style.display =
         active === PROJECT_TAB ? '' : 'none';
+    }
+    if (scriptingFolder !== null) {
+      (scriptingFolder.element as HTMLElement).style.display =
+        active === SCRIPTING_TAB ? '' : 'none';
     }
     (prefsFolder.element as HTMLElement).style.display =
       active === PREFS_TAB ? '' : 'none';
@@ -397,6 +429,13 @@ export function buildSettingsSection(
     buttons.get(LIGHT_TAB)!.hidden = !shown;
     if (!shown && active === LIGHT_TAB) setActiveTab(PREFS_TAB);
   }
+  function setScriptingShown(shown: boolean): void {
+    scriptingShown = shown;
+    const button = buttons.get(SCRIPTING_TAB);
+    if (button !== undefined) button.hidden = !shown;
+    if (!shown && active === SCRIPTING_TAB) setActiveTab(PROJECT_TAB);
+  }
+  setScriptingShown(scriptingShown);
   setLightShown(lightShown);
   setActiveTab(active);
 
@@ -424,6 +463,8 @@ export function buildSettingsSection(
       // Project's refresh is what keeps its folder title reading the CURRENT
       // project name, which changes under the panel on every load.
       projectSection?.refresh(s, input);
+      if (s.scripting.enabled !== scriptingShown) setScriptingShown(s.scripting.enabled);
+      scriptingSection?.refresh(s, input);
       prefs.refresh(s, input);
       drawing.refresh(s, input);
       light.refresh(s, input);
@@ -454,6 +495,7 @@ export function buildSettingsSection(
       prefs.dispose?.();
       drawing.dispose?.();
       projectSection?.dispose?.();
+      scriptingSection?.dispose?.();
       linkSection?.dispose?.();
       // Hands the preview canvas back to the Webcam. Does NOT stop the camera.
       cameraSection?.dispose?.();
@@ -483,7 +525,7 @@ export function buildSettingsSection(
  * A folder's title is always its own direct child, so if that selector misses
  * there is nothing to hide and doing nothing is correct.
  */
-function hideFolderTitle(folder: FolderApi): void {
+export function hideFolderTitle(folder: FolderApi): void {
   const title = (folder.element as HTMLElement).querySelector(':scope > button');
   if (title !== null) (title as HTMLElement).style.display = 'none';
 }
@@ -506,7 +548,7 @@ function hideFolderTitle(folder: FolderApi): void {
  * by wheel, trackpad and touch drag, and `scrollIntoView` below is what keeps a
  * programmatically-selected tab visible without one.
  */
-const STRIP_CSS =
+export const STRIP_CSS =
   'display:flex;gap:2px;padding:6px 4px 2px 4px;' +
   'border-bottom:1px solid rgba(255,255,255,0.10);margin-bottom:4px;' +
   'overflow-x:auto;scrollbar-width:none;';
@@ -524,8 +566,8 @@ const TAB_BASE_CSS =
   'font:11px system-ui,sans-serif;padding:6px 6px;white-space:nowrap;' +
   'overflow:hidden;text-overflow:ellipsis;';
 
-const TAB_IDLE_CSS = `${TAB_BASE_CSS}background:transparent;color:rgba(232,232,234,0.6);`;
+export const TAB_IDLE_CSS = `${TAB_BASE_CSS}background:transparent;color:rgba(232,232,234,0.6);`;
 
-const TAB_ACTIVE_CSS =
+export const TAB_ACTIVE_CSS =
   `${TAB_BASE_CSS}background:rgba(255,255,255,0.10);color:#e8e8ea;` +
   'box-shadow:inset 0 -2px 0 #8ab4f8;';

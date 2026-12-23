@@ -75,6 +75,7 @@ export function buildProjectSection(
   // display order. This panel's tier only -- the other two answer for
   // themselves (`advancedToggle.ts`).
   addAdvancedToggle(folder, 'advancedProject', ctx);
+  const paintScripting = addScriptingToggle(folder, ctx);
 
   // THIS PANEL'S TIER BY NAME, not `ctx.advanced`. That member is the tier of
   // whichever SIDE the section is built on, and on touch Project is a tab in
@@ -103,6 +104,7 @@ export function buildProjectSection(
   return {
     bindings: base.bindings,
     refresh: (s, input) => {
+      paintScripting(s.scripting.enabled);
       const title = projectTitle(s.projectName);
       if (title !== shown) {
         shown = title;
@@ -110,5 +112,31 @@ export function buildProjectSection(
       }
       base.refresh(s, input);
     },
+  };
+}
+
+/**
+ * The Scripting checkbox, which the Scripting tab comes and goes with. Saved with
+ * the project; while it is off, the project's script does nothing.
+ */
+function addScriptingToggle(folder: FolderApi, ctx: SectionContext): (on: boolean) => void {
+  const view = { on: ctx.status().scripting.enabled };
+  const blade = folder.addBinding(view, 'on', { label: 'Scripting' });
+  (blade.element as HTMLElement).dataset['setting'] = 'project.scripting';
+  ctx.tooltip.attach(blade.element as HTMLElement, {
+    title: 'Scripting',
+    body:
+      'Record what you do and play it back, pinned to the physics steps it happened ' +
+      'at. Opens the Scripting tab. The script is saved with the project.',
+  });
+  blade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    ctx.send({ kind: 'editScripting', change: { enabled: ev.value } });
+    if (ev.value) ctx.openScripting?.();
+  });
+  return (on) => {
+    if (view.on === on) return;
+    view.on = on;
+    blade.refresh();
   };
 }

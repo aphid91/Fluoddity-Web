@@ -404,6 +404,29 @@ export class StrafeField {
     };
   }
 
+  /** A copy of what is drawn, for `restore`. The caller destroys it. */
+  snapshot(): GPUTexture {
+    const copy = this.device.createTexture({
+      label: 'strafe-field-snapshot',
+      size: { width: this.size[0], height: this.size[1] },
+      format: FIELD_FORMAT,
+      usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
+    });
+    this.copy(this.texture, copy);
+    return copy;
+  }
+
+  /** Put a snapshot back. */
+  restore(snapshot: GPUTexture): void {
+    this.copy(snapshot, this.texture);
+  }
+
+  private copy(from: GPUTexture, to: GPUTexture): void {
+    const encoder = this.device.createCommandEncoder({ label: 'strafe-field-copy' });
+    encoder.copyTextureToTexture({ texture: from }, { texture: to }, [...this.size]);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
   /** Free the size-dependent resources. */
   release(): void {
     this.texture.destroy();

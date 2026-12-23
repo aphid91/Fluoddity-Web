@@ -68,6 +68,7 @@ import { MutationOverlay } from './mutationOverlay.ts';
 // returning a bare 0 or 2 that the caller has to decode.
 import { LEFT_BUTTON, RIGHT_BUTTON } from './inputTracker.ts';
 import { RecordingBar } from './recordingBar.ts';
+import { ScriptBar } from './scriptBar.ts';
 import { FpsCounter } from './fpsCounter.ts';
 import { paintPerfLabels, watchPerfDrag } from './perfLabels.ts';
 import { PhysicsSlider } from './physicsSlider.ts';
@@ -83,6 +84,7 @@ import {
   DRAWING,
   PREFERENCES,
   PROJECT,
+  SCRIPTING,
   SETTINGS,
   TRANSPORT,
   type PanelSection,
@@ -99,6 +101,11 @@ import {
   PROJECT_TAB,
   PREFS_TAB,
   RECORDING_TAB,
+  SCRIPTING_HELP,
+  STRIP_CSS,
+  TAB_ACTIVE_CSS,
+  TAB_IDLE_CSS,
+  hideFolderTitle,
   buildSettingsSection,
 } from './sections/settingsSection.ts';
 import { Tooltip } from './tooltip.ts';
@@ -149,6 +156,7 @@ import { bindFocusRelease } from './focusRelease.ts';
 import { buildDebugSection } from './sections/debugSection.ts';
 import { buildDrawingSection } from './sections/drawingSection.ts';
 import { buildPreferencesSection } from './sections/preferencesSection.ts';
+import { buildScriptingSection } from './sections/scriptingSection.ts';
 import { buildProjectSection } from './sections/projectSection.ts';
 import { buildTransportSection } from './sections/transportSection.ts';
 import type { RecordingSectionOptions } from './sections/recordingSection.ts';
@@ -353,6 +361,9 @@ const RIGHT = 'right';
 type Side = typeof LEFT | typeof RIGHT;
 
 /** One built panel. Two of these, and everything else on `Panel` is shared. */
+/** The left panel's pages. */
+type LeftTab = typeof PROJECT | typeof SCRIPTING;
+
 interface PanelSide {
   readonly container: HTMLElement;
   pane: Pane;
@@ -483,6 +494,8 @@ export class Panel {
    * most needs to be visible in is precisely the one where the panels are gone.
    */
   private readonly recordingBar: RecordingBar;
+  /** Up while a script is being recorded, panels or no panels. */
+  private readonly scriptBar: ScriptBar;
 
   /**
    * The frame-rate button, top-right.
@@ -766,6 +779,9 @@ export class Panel {
     });
     // Cancel through the same path the tab's button uses, so there is one
     // meaning of cancelling however it is reached.
+    this.scriptBar = new ScriptBar(() => {
+      this.bus.dispatch({ kind: 'recordScript' });
+    });
     this.recordingBar = new RecordingBar(() => {
       this.recorder?.cancel();
     }, this.mobile);
@@ -980,6 +996,8 @@ export class Panel {
     this.left.pane = this.buildSide(this.left, LEFT, leftSections(this.mobile), status);
     this.right.pane = this.buildSide(this.right, RIGHT, rightSections(), status);
 
+    if (!this.mobile) this.buildLeftTabs(status);
+
     // Seed every proxy from the real value rather than the zero it was
     // constructed with -- otherwise the first frame shows a panel full of
     // defaults that do not match the loaded preset.
@@ -997,6 +1015,54 @@ export class Panel {
       this.refreshing = false;
     }
   }
+
+  /**
+   * The left panel's tabs: Project, and Scripting while that is ticked. No strip at
+   * all until it is, since there would be nothing to choose between.
+   */
+  private buildLeftTabs(status: Status): void {
+    const page = (id: LeftTab): HTMLElement =>
+      this.left.container.querySelector<HTMLElement>(`[data-section="${id}"]`)!;
+    const pages = { [PROJECT]: page(PROJECT), [SCRIPTING]: page(SCRIPTING) };
+    const strip = document.createElement('div');
+    strip.dataset['tabStrip'] = 'project';
+    const buttons = ([PROJECT, SCRIPTING] as const).map((id) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = id === PROJECT ? 'Project' : 'Scripting';
+      button.dataset['tab'] = id;
+      if (id === SCRIPTING) {
+        this.tooltip.attach(button, { title: 'Scripting', body: SCRIPTING_HELP });
+      }
+      button.addEventListener('click', () => this.showLeftTab(id));
+      strip.append(button);
+      return button;
+    });
+    pages[PROJECT].before(strip);
+
+    let shown = '';
+    this.paintLeftTabs = (enabled) => {
+      const active = enabled ? this.leftTab : PROJECT;
+      const now = `${active} ${String(enabled)}`;
+      if (now === shown) return;
+      shown = now;
+      strip.style.cssText = enabled ? STRIP_CSS : 'display:none';
+      for (const button of buttons) {
+        const id = button.dataset['tab'] as LeftTab;
+        button.style.cssText = id === active ? TAB_ACTIVE_CSS : TAB_IDLE_CSS;
+        pages[id].style.display = id === active ? '' : 'none';
+      }
+    };
+    this.paintLeftTabs(status.scripting.enabled);
+  }
+
+  private showLeftTab(tab: LeftTab): void {
+    this.leftTab = tab;
+    this.paintLeftTabs(this.bus.status().scripting.enabled);
+  }
+
+  private leftTab: LeftTab = PROJECT;
+  private paintLeftTabs: (enabled: boolean) => void = () => {};
 
   /** One side's pane, from its section list. */
   private buildSide(
@@ -1109,6 +1175,9 @@ export class Panel {
       // being dismissed -- on a phone there is often no Enter key to commit
       // with. See `controls.ts`.
       mobile: this.mobile,
+      openScripting: () => {
+        this.showLeftTab(SCRIPTING);
+      },
       requestRebuild: () => {
         // Deferred: disposing a pane from inside its own event handler reenters
         // Tweakpane's own teardown. A microtask is enough.
@@ -1234,6 +1303,11 @@ export class Panel {
     // from a tab the user has since switched away from -- would otherwise run
     // for twenty minutes with no visible sign of what is making the app slow.
     // The bar exists precisely for the states below this line.
+    this.scriptBar.update(status.scriptRecording);
+    // A script being played has the screen to itself. In CSS, so that whatever was
+    // open is simply there again afterwards.
+    const playing = status.scriptPlaying?.video === false;
+    document.body.classList.toggle('fluoddity-playing', playing);
     this.recordingBar.update(
       this.recorder === null
         ? null
@@ -1582,6 +1656,7 @@ export class Panel {
     // then silently revert.
     if (this.settings !== null) this.activeTab = this.settings.activeTab();
 
+    this.paintLeftTabs(status.scripting.enabled);
     this.applyVisibility(status);
     this.paintLabels();
   }
@@ -1791,7 +1866,8 @@ export class Panel {
               window.location.search,
             ),
           };
-    const url = buildShareUrl(loc, this.bus.projectDocument());
+    const script = chosen?.script === true ? this.bus.scriptDocument() : null;
+    const url = buildShareUrl(loc, this.bus.projectDocument(), script);
     void copyText(url).then((ok) => {
       this.showShareResult(ok, url);
     });
@@ -2168,6 +2244,11 @@ export class Panel {
     return this.dialogs.openUrlSettings(changes);
   }
 
+  /** Close the splash, if it is not holding the user back for a reason. */
+  closeSplash(): void {
+    this.splash.dismiss();
+  }
+
   /**
    * Whether a splash is currently up.
    *
@@ -2528,6 +2609,7 @@ export class Panel {
         this.recorder?.cancel();
       },
       progress: () => this.recorder?.progress ?? null,
+      busy: () => this.bus.status().scriptRecording !== null,
     };
   }
 
@@ -2828,6 +2910,7 @@ export class Panel {
     this.dialogs.dispose();
     this.overlay.dispose();
     this.recordingBar.dispose();
+    this.scriptBar.dispose();
     this.fpsCounter.dispose();
     this.splash.dispose();
     this.left.container.remove();
@@ -2855,6 +2938,9 @@ function buildSection(
       return buildTransportSection(folder, status, ctx);
     case PROJECT:
       return buildProjectSection(folder, status, ctx);
+    case SCRIPTING:
+      hideFolderTitle(folder);
+      return buildScriptingSection(folder, status, ctx);
     case PREFERENCES:
       return buildPreferencesSection(folder, status, ctx);
     case DRAWING:

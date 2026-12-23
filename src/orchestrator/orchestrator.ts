@@ -55,7 +55,22 @@ import {
   type ReticleStyle,
 } from '../assembler/assemblerUniforms.ts';
 import { lightSettingsDiffer, lightSettingsFrom } from '../light/lightUniforms.ts';
+import type { CameraMode } from '../camera/cameraState.ts';
+import type { ShoveState } from '../particleSystem/uniforms.ts';
 import { displayFor } from '../light/lightDisplay.ts';
+import {
+  type CameraPose,
+  type Script,
+  type ScriptEvent,
+  type Scripting,
+  type Settings,
+  type Stroke,
+  lookOf,
+} from '../script/script.ts';
+import { writeScripting } from '../script/scriptDocument.ts';
+import { type FramePlan, ScriptPlayer } from '../script/scriptPlayer.ts';
+import { SCRIPT_FPS } from '../script/timeline.ts';
+import { ScriptRecorder } from '../script/scriptRecorder.ts';
 import { Camera } from '../camera/camera.ts';
 import {
   CAM_BRUSH_SWATCH_COUNT,
@@ -144,7 +159,7 @@ import {
   ruleChanged,
   selectedConfig,
 } from '../project/project.ts';
-import { History } from '../project/history.ts';
+import { History, MAX_HISTORY } from '../project/history.ts';
 import { SelectionController, type SelectionHost } from '../selection/selection.ts';
 import { CohortHighlight, NO_COHORT, wrapCohort } from '../selection/cohortHighlight.ts';
 import { type InputState, EMPTY_INPUT } from '../ui/inputState.ts';
@@ -541,6 +556,44 @@ export class Orchestrator implements CommandBus {
    */
   private readonly archive = new ProjectArchive();
 
+  // -- scripts (src/script/) --
+
+  /** Every stroke in the field since it was last clear, for a script to start from. */
+  private strokes: readonly Stroke[] = [];
+
+  /** Set while a script is being recorded. */
+  private scriptRecorder: ScriptRecorder | null = null;
+
+  /** Set while one is playing, with everything it will be put back to. */
+  private playback: {
+    readonly player: ScriptPlayer;
+    /** For a video, which nothing but its own end stops. */
+    readonly video: boolean;
+    readonly saved: Settings & {
+      readonly pan: readonly [number, number];
+      readonly zoom: number;
+      readonly view: CameraMode;
+      readonly cohort: number;
+      readonly tool: MouseMode;
+      readonly paused: boolean;
+      readonly field: GPUTexture;
+      readonly strokes: readonly Stroke[];
+    };
+  } | null = null;
+
+  /**
+   * The scripts the project's one replaced, newest last, while `of` is still what
+   * the project has. A load brings another project's, which these are not about.
+   */
+  private scriptUndo: { readonly of: Scripting | null; readonly stack: readonly (Script | null)[] } =
+    { of: null, stack: [] };
+
+  /** Where the script last put the camera, or null before it has. */
+  private scriptPose: CameraPose | null = null;
+
+  /** The shove the script is holding down. */
+  private scriptShove: ShoveState | null = null;
+
   /**
    * Whether a settings panel is open, so `settingsSources()` can skip building
    * the three payloads when nothing reads them.
@@ -699,6 +752,7 @@ export class Orchestrator implements CommandBus {
       // someone typing `?name=` has said what to call THIS load, whether the
       // project came from a share link or from a preset.
       name: opts.projectName ?? opts.openWith?.name ?? presetName,
+      scripting: loaded.scripting,
     });
 
     const orchestrator = new Orchestrator({
@@ -749,6 +803,9 @@ export class Orchestrator implements CommandBus {
    *     binds its own targets for every sample inside it.
    */
   frame(input: InputState): void {
+    // What moves a script's view or tool never reaches a playing one as input.
+    // The keys and clicks that end it are caught in `main.ts`; this is the rest.
+    if (this.playback !== null) input = { ...EMPTY_INPUT, dt: input.dt };
     this.input = input;
 
     // 1. FINISH LAST FRAME'S SELECTION FIRST. Read before write.
@@ -807,7 +864,13 @@ export class Orchestrator implements CommandBus {
     this.pickCommits = false;
 
     // 2. Translate this frame's input into whatever the ACTIVE TOOL means.
-    this.applyCanvasInput(input);
+    if (this.playback === null) this.applyCanvasInput(input);
+
+    // A PLAYING SCRIPT goes on by a frame here, before anything below reads the
+    // camera, the settings or the project. The rest of what it does this frame is
+    // in between the steps, further down.
+    const plan = this.advanceScript(input.dt);
+    this.scriptRecorder?.observe(this.watched(), performance.now());
 
     // PICKING IS DELIBERATELY NOT RUN PER FRAME. A pick dispatches over every
     // entity, which measured in the tens of milliseconds per frame at large
@@ -832,7 +895,7 @@ export class Orchestrator implements CommandBus {
     // MOTION BLUR PUTS THE RENDER INSIDE THE PHYSICS LOOP. A displayed frame is
     // the average of `samples` renders taken `stride` sub-steps apart, so the
     // camera must see the simulation mid-advance rather than only at the end.
-    const { steps, schedule, settling } = this.frameSchedule();
+    const { steps, schedule, settling } = this.frameSchedule(plan);
     this.system.physicsSteps = steps;
     const at = sampleAt(schedule);
 
@@ -872,7 +935,8 @@ export class Orchestrator implements CommandBus {
       // on while a cohort is lit -- ticking `oneClickSelection`, or loading a
       // config with one cohort -- and reading the lit value regardless would
       // leave most of the screen dimmed for a stage that no longer exists.
-      highlightedCohort: this.highlightEnabled ? this.highlight.cohort : NO_COHORT,
+      highlightedCohort:
+        this.highlightEnabled || this.playback !== null ? this.highlight.cohort : NO_COHORT,
       light: {
         settings: lightSettingsFrom(this.prefs),
         wraps: this.system.wraps,
@@ -881,7 +945,9 @@ export class Orchestrator implements CommandBus {
         perSample: this.recorder?.settings.lightPerSample ?? false,
         // The step that carries a reset out is about to run. A paused frame
         // still shows the old world, so it is left for the one that resumes.
-        fresh: this.system.frameCount === 0 && (!this.paused || settling),
+        fresh:
+          (this.system.frameCount === 0 && (!this.paused || settling)) ||
+          (plan?.segments.some((s) => s.events.some((e) => e.k === 'reset')) ?? false),
       },
     };
 
@@ -938,7 +1004,7 @@ export class Orchestrator implements CommandBus {
     }
 
     beginTimedFrame();
-    const encoder = this.device.createCommandEncoder({ label: 'frame' });
+    let encoder = this.device.createCommandEncoder({ label: 'frame' });
     if (!holdingSettled) this.camera.clearAccumulator(encoder);
 
     // 3. THE FIELD, ONCE PER RENDERED FRAME, ABOVE THE PHYSICS LOOP.
@@ -955,6 +1021,8 @@ export class Orchestrator implements CommandBus {
     if (this.clearFieldPending.size > 0) {
       for (const layer of this.clearFieldPending) {
         this.strafeField.clear(encoder, layer);
+        this.strokes = this.strokes.filter((s) => s.layer !== layer);
+        this.scriptRecorder?.clear(layer);
       }
       this.clearFieldPending.clear();
       // A cleared field ends the stroke in progress: the next press should start
@@ -974,6 +1042,9 @@ export class Orchestrator implements CommandBus {
         } else {
           this.strafeField.draw(encoder, uv, prevUv, brush);
         }
+        const stroke = strokeOf(uv, prevUv, erasing, brush);
+        this.strokes = [...this.strokes, stroke];
+        this.scriptRecorder?.stroke(stroke);
       }
       this.pendingStroke = null;
     }
@@ -1008,7 +1079,28 @@ export class Orchestrator implements CommandBus {
       // is not merely wasteful but impossible: the physics it depicts was
       // advanced past during the settle, so the only copy of that moment is the
       // texture itself. Leaving the accumulator untouched IS the hold.
-    } else if (this.paused && !settling) {
+    } else if (plan !== null && plan.steps > 0) {
+      // THE SCRIPT'S STEPS, in as many submissions as it has things to do between
+      // them: what it changes is written to buffers, and a write lands before the
+      // whole of a submission, never in the middle of one.
+      let done = 0;
+      plan.segments.forEach((segment, i) => {
+        if (i > 0) {
+          this.device.queue.submit([encoder.finish()]);
+          this.applyScriptEvents(segment.events);
+          encoder = this.device.createCommandEncoder({ label: 'frame' });
+        }
+        this.system.physicsSteps = segment.steps;
+        this.system.runFrame(encoder, this.scriptShove, (enc, step) => {
+          if ((done + step) % schedule.stride !== at) return;
+          this.camera.render(enc, {
+            ...frameState,
+            canvas: this.system.currentCanvasTexture(),
+          });
+        });
+        done += segment.steps;
+      });
+    } else if (plan !== null || (this.paused && !settling)) {
       // STILL ONE RENDER when paused: the camera has to draw the frozen state,
       // or the screen would go black. `runFrame` is what is skipped, not the
       // render (`orchestrator.py:318-322`).
@@ -1024,6 +1116,7 @@ export class Orchestrator implements CommandBus {
           canvas: this.system.currentCanvasTexture(),
         });
       });
+      this.scriptRecorder?.advance(this.system.physicsSteps, shove);
       // CONSUMED HERE, not in the command handler: the flag has to survive from
       // the dispatch until the frame that spends it, and it is spent by the
       // `runFrame` above. Cleared unconditionally in this branch so a resume
@@ -1192,6 +1285,12 @@ export class Orchestrator implements CommandBus {
    * lifecycle and is the one that knows whether the file should be written.
    */
   setRecorder(recorder: VideoRecorder | null): void {
+    // The panel has paused by now, to leave the last frame up; that is kept.
+    if (recorder === null && this.playback?.video === true) {
+      const { paused } = this;
+      this.endScript();
+      this.paused = paused;
+    }
     this.recorder = recorder;
 
     // **SHAPE THE CANVAS TO THE RECORDING, so the preview is not a lie.**
@@ -1270,12 +1369,26 @@ export class Orchestrator implements CommandBus {
    * is the feature: the freeze lands on a blurred still even with motion blur
    * switched off. See `pauseSettleSchedule` and `pauseSettlePending`.
    */
-  private frameSchedule(): {
+  private frameSchedule(plan: FramePlan | null = null): {
     steps: number;
     schedule: ReturnType<typeof blurSchedule>;
     settling: boolean;
   } {
     const recording = this.recorder;
+    if (plan !== null) {
+      // The script has the rate. A video still has its say on blur, as the share of
+      // the steps it asked to have drawn.
+      const samples =
+        recording !== null
+          ? (plan.steps * recording.settings.motionBlurSamples) / recording.settings.physicsSteps
+          : this.prefs.motionBlurSamples;
+      return {
+        steps: plan.steps,
+        schedule:
+          plan.steps === 0 ? { samples: 1, stride: 1 } : blurSchedule(plan.steps, samples),
+        settling: false,
+      };
+    }
     const steps =
       recording !== null
         ? recording.settings.physicsSteps
@@ -2103,7 +2216,7 @@ export class Orchestrator implements CommandBus {
    */
   private resetForConfig(): void {
     this.clearHighlight();
-    if (RESET_ON_CONFIG_LOAD) this.system.reset();
+    if (RESET_ON_CONFIG_LOAD) this.resetSimulation();
   }
 
   /**
@@ -2123,7 +2236,7 @@ export class Orchestrator implements CommandBus {
 
   /** The undo/redo half of `resetForConfig`, gated on its own flag. */
   private resetForUndoRedo(): void {
-    if (RESET_ON_CONFIG_UNDO_REDO) this.system.reset();
+    if (RESET_ON_CONFIG_UNDO_REDO) this.resetSimulation();
   }
 
   /**
@@ -2147,7 +2260,7 @@ export class Orchestrator implements CommandBus {
    * than a feature flag.
    */
   private resetForBehavior(): void {
-    if (this.prefs.resetOnBehaviorChange) this.system.reset();
+    if (this.prefs.resetOnBehaviorChange) this.resetSimulation();
   }
 
   /**
@@ -2221,7 +2334,7 @@ export class Orchestrator implements CommandBus {
   private resetIfLayoutChanged(before: Project, after: Project): void {
     if (!layoutChanged(before, after)) return;
     this.clearHighlight();
-    this.system.reset();
+    this.resetSimulation();
   }
 
   /**
@@ -2259,14 +2372,52 @@ export class Orchestrator implements CommandBus {
    * type.
    */
   dispatch(command: Command): void {
+    if (this.playback !== null && command.kind !== 'togglePause' && command.kind !== 'stopScript') {
+      // Anything else ends the script and does no more than that: it was aimed at
+      // what the script was showing. A video is not to be spoiled by a stray click.
+      if (!this.playback.video) this.endScript('Script stopped');
+      return;
+    }
     switch (command.kind) {
+      case 'editScripting':
+        this.setScripting({ ...this.project.scripting, ...command.change });
+        return;
+
+      case 'recordScript':
+        if (this.scriptRecorder === null) this.startScriptRecording();
+        else this.finishScriptRecording();
+        return;
+
+      case 'playScript':
+        this.playScript();
+        return;
+
+      case 'undoScript': {
+        const { scripting } = this.project;
+        const script = this.scriptUndo.of === scripting ? this.scriptUndo.stack.at(-1) : undefined;
+        if (script === undefined) return;
+        const stack = this.scriptUndo.stack.slice(0, -1);
+        // The look has gone on following the user's settings since.
+        const look = scripting.script?.look ?? script?.look;
+        this.setScripting({
+          ...scripting,
+          script: script === null || look === undefined ? null : { ...script, look },
+        });
+        this.scriptUndo = { of: this.project.scripting, stack };
+        return;
+      }
+
+      case 'stopScript':
+        if (this.isScriptPlaying) this.endScript('Script stopped');
+        return;
+
       case 'reset':
         // TIER 2 OF THE VISIT LOG: a discrete act that moves no project state.
         // There is no before/after to diff -- a reset returns the simulation to
         // its initial conditions without touching the config -- so it is
         // recorded as an EVENT rather than as a state. See `CommandVisit`.
         this.archive.recordCommand('reset', 'reset simulation');
-        this.system.reset();
+        this.resetSimulation();
         return;
 
       case 'togglePause':
@@ -2282,7 +2433,8 @@ export class Orchestrator implements CommandBus {
         // to run. A pause-then-resume inside a single frame must not leave the
         // flag armed, or the next pause -- whenever it came -- would be the one
         // that spent the extra physics.
-        this.pauseSettlePending = this.paused;
+        // Not under a script, whose steps are counted.
+        this.pauseSettlePending = this.paused && this.playback === null;
         // Resuming also drops any still being held, so the next frame renders
         // live motion rather than holding a picture of a simulation that is
         // running again. Pausing leaves it null for the settle frame to set.
@@ -2296,11 +2448,13 @@ export class Orchestrator implements CommandBus {
       case 'toggleCameraMode':
         this.archive.recordCommand('toggleCameraMode', 'toggle camera mode');
         this.camera.state.toggleView('trail');
+        this.updateScriptLook(this.prefs);
         return;
 
       case 'toggleLightView':
         this.archive.recordCommand('toggleLightView', 'toggle light view');
         this.camera.state.toggleView('light');
+        this.updateScriptLook(this.prefs);
         return;
 
       case 'resetCamera':
@@ -2748,7 +2902,7 @@ export class Orchestrator implements CommandBus {
         // Part of the act, not a separate one. Initial conditions only take
         // effect on a restart, so without this the layout the button promises
         // would not appear until something else happened to reset.
-        this.system.reset();
+        this.resetSimulation();
         return;
       }
 
@@ -2849,6 +3003,275 @@ export class Orchestrator implements CommandBus {
   //     tab, a denied database, a corrupt file -- none of them should take the
   //     app down.
   // =========================================================================
+
+  // =========================================================================
+  // Scripts. What one is, is `src/script/`; this is what it does to the app.
+  // =========================================================================
+
+  /** Every restart of the simulation, so that a script being recorded sees it. */
+  private resetSimulation(): void {
+    this.system.reset();
+    this.scriptRecorder?.reset();
+  }
+
+  private get cameraPose(): CameraPose {
+    const { pan, zoom } = this.camera.state;
+    return { x: pan[0], y: pan[1], zoom };
+  }
+
+  private watched(): ConstructorParameters<typeof ScriptRecorder>[0] {
+    return {
+      project: this.project,
+      prefs: this.prefs,
+      cam: this.cameraPose,
+      view: this.camera.state.mode,
+      cohort: this.highlightEnabled ? this.highlight.cohort : NO_COHORT,
+    };
+  }
+
+  /**
+   * Change the project's script or how it is played. Not an undo step: every state
+   * on the timeline that had the old one has the new one, so undoing a slider does
+   * not take a script away, and undoing a load brings back the one from before it.
+   */
+  private setScripting(scripting: Scripting): void {
+    const old = this.project.scripting;
+    const stack = this.scriptUndo.of === old ? this.scriptUndo.stack : [];
+    const { script } = old;
+    const same = script?.events === scripting.script?.events && script?.end === scripting.script?.end;
+    this.scriptUndo = { of: scripting, stack: same ? stack : [...stack, script].slice(-MAX_HISTORY) };
+    const change = (p: Project): Project => (p.scripting === old ? { ...p, scripting } : p);
+    this.project = change(this.project);
+    this.history.replace(change);
+    for (const [surface, origin] of this.previewOrigins) {
+      this.previewOrigins.set(surface, change(origin));
+    }
+  }
+
+  /**
+   * The script carries the look it is to be seen with, for whoever opens the
+   * project. Here that is whatever the user has it set to, so it follows their
+   * edits; it differs from the live look only until they touch it.
+   */
+  private updateScriptLook(prefs: Preferences): void {
+    const { scripting } = this.project;
+    const { script } = scripting;
+    if (script === null || this.playback !== null) return;
+    const before = lookOf(this.prefs, script.look.view);
+    const after = lookOf(prefs, this.camera.state.mode);
+    const changed = Object.entries(after.prefs).filter(([f, v]) => before.prefs[f] !== v);
+    if (prefs !== this.prefs && changed.length === 0) return;
+    const look = {
+      view: prefs === this.prefs ? after.view : script.look.view,
+      prefs: { ...script.look.prefs, ...Object.fromEntries(changed) },
+    };
+    this.setScripting({ ...scripting, script: { ...script, look } });
+  }
+
+  private startScriptRecording(): void {
+    // The highlight goes because the script would otherwise start with one that
+    // nothing in it lit. The walls stay, and go into the script.
+    this.clearHighlight();
+    this.selection.cancel();
+    this.resetSimulation();
+    this.scriptRecorder = new ScriptRecorder(this.watched(), this.strokes);
+  }
+
+  private finishScriptRecording(why = ''): void {
+    const recorder = this.scriptRecorder;
+    if (recorder === null) return;
+    this.scriptRecorder = null;
+    if (recorder.tick === 0) {
+      this.notify('Nothing was recorded: the simulation did not run.');
+      return;
+    }
+    const script: Script = recorder.finish();
+    this.setScripting({ ...this.project.scripting, enabled: true, script });
+    this.notify(why === '' ? 'Script recorded' : `Script recording ended: ${why}`);
+  }
+
+  /**
+   * Take over from the user and play the project's script, for the screen or for a
+   * video. False if there is none to play.
+   */
+  playScript(video: { readonly speed: number } | null = null): boolean {
+    const { scripting } = this.project;
+    if (!scripting.enabled || scripting.script === null || this.scriptRecorder !== null) {
+      return false;
+    }
+    this.endScript();
+    this.selection.cancel();
+    // Clear Walls waits for the next frame, which is the script's now.
+    for (const layer of this.clearFieldPending) {
+      this.clearLayer(layer);
+      this.strokes = this.strokes.filter((s) => s.layer !== layer);
+    }
+    this.clearFieldPending.clear();
+    const { pan, zoom, mode } = this.camera.state;
+    const live = { project: this.project, prefs: this.prefs };
+    this.playback = {
+      player: new ScriptPlayer(scripting.script, live, scripting, video?.speed ?? scripting.speed),
+      video: video !== null,
+      saved: {
+        ...live,
+        pan,
+        zoom,
+        view: mode,
+        cohort: this.highlight.cohort,
+        tool: this.mouseMode,
+        paused: this.paused,
+        field: this.strafeField.snapshot(),
+        strokes: this.strokes,
+      },
+    };
+    // Select draws no overlays of its own, so nothing shows a tool is in hand.
+    this.mouseMode = 'select';
+    this.lineAnchor = null;
+    this.pendingStroke = null;
+    this.strokePrevUv = null;
+    this.paused = false;
+    this.pauseSettlePending = false;
+    this.beginScript();
+    return true;
+  }
+
+  /** Playing for the screen, so anything the user does ends it. */
+  get isScriptPlaying(): boolean {
+    return this.playback?.video === false;
+  }
+
+  /** The script's first moment. Again for each round of a loop. */
+  private beginScript(): void {
+    const { player, saved } = this.playback!;
+    const { start, look } = player.script;
+    this.installSettings(player.settings);
+    this.clearHighlight();
+    this.scriptShove = null;
+    this.scriptPose = null;
+    this.camera.state.pan = [start.cam.x, start.cam.y];
+    this.camera.state.setZoom(start.cam.zoom);
+    this.camera.state.mode = look.view;
+    this.strafeField.restore(saved.field);
+    this.strokes = saved.strokes;
+    // What is drawn already stays. The script's own walls are for when nothing is,
+    // as when someone else opens it: walls are not saved with a project.
+    if (this.strokes.length === 0) this.paintStrokes(start.field);
+    this.resetSimulation();
+  }
+
+  /**
+   * Stop, and put back everything the script had its hands on: the project, the
+   * settings, the camera, the walls. The particles stay as they are, and go on
+   * under the rules from before.
+   */
+  private endScript(notice = ''): void {
+    if (this.playback === null) return;
+    const { saved } = this.playback;
+    this.playback = null;
+    this.scriptShove = null;
+    this.installSettings(saved);
+    this.camera.state.pan = saved.pan;
+    this.camera.state.zoom = saved.zoom;
+    this.camera.state.mode = saved.view;
+    this.clearHighlight();
+    if (saved.cohort !== NO_COHORT) this.highlight.set(saved.cohort);
+    this.mouseMode = saved.tool;
+    this.paused = saved.paused;
+    this.settledView = null;
+    this.strafeField.restore(saved.field);
+    saved.field.destroy();
+    this.strokes = saved.strokes;
+    if (notice !== '') this.notify(notice);
+  }
+
+  /** Not `adoptPreferences`: a script's settings are never stored or logged. */
+  private installSettings({ project, prefs }: Settings): void {
+    if (prefs !== this.prefs) {
+      this.prefs = prefs;
+      this.system.setFieldStrengths(fieldStrengthsFor(prefs));
+    }
+    if (project !== this.project) this.setProject(project);
+  }
+
+  /** A playing script's next frame, or null when none is playing or it is paused. */
+  private advanceScript(dt: number): FramePlan | null {
+    if (this.playback === null) return null;
+    const { player, video } = this.playback;
+    // A stick on a gamepad moves the camera without a word to anyone.
+    const { x, y, zoom } = this.cameraPose;
+    const at = this.scriptPose;
+    if (!video && at !== null && (x !== at.x || y !== at.y || zoom !== at.zoom)) {
+      this.endScript('Script stopped');
+      return null;
+    }
+    if (this.paused) return null;
+    // A video goes on past the end, holding the last of it.
+    if (player.finished && !video) {
+      if (!this.project.scripting.loop) {
+        this.endScript();
+        return null;
+      }
+      player.rewind();
+      this.beginScript();
+    }
+    const plan = player.advance(video ? 1 : scriptFrames(dt));
+    this.installSettings(player.settings);
+    this.camera.state.pan = [plan.cam.x, plan.cam.y];
+    this.camera.state.setZoom(plan.cam.zoom);
+    this.scriptPose = this.cameraPose;
+    this.applyScriptEvents(plan.segments[0]!.events);
+    return plan;
+  }
+
+  private applyScriptEvents(events: readonly ScriptEvent[]): void {
+    if (this.playback === null || events.length === 0) return;
+    this.installSettings(this.playback.player.apply(events));
+    let strokes: Stroke[] = [];
+    for (const e of events) {
+      if (e.k === 'stroke') strokes.push(e);
+      if (e.k === 'view') this.camera.state.mode = e.mode;
+      if (e.k === 'reset') this.resetSimulation();
+      if (e.k === 'cohort') {
+        if (e.cohort === NO_COHORT) this.clearHighlight();
+        else this.highlight.set(e.cohort);
+      }
+      if (e.k === 'shove') {
+        this.scriptShove =
+          e.strength === 0 ? null : { center: [e.x, e.y], strength: e.strength, size: e.size };
+      }
+      if (e.k === 'clear') {
+        this.paintStrokes(strokes);
+        strokes = [];
+        this.clearLayer(e.layer);
+      }
+    }
+    this.paintStrokes(strokes);
+  }
+
+  /** Clear a layer now, for a script. The user's own clears go with their frame. */
+  private clearLayer(layer: FieldLayer): void {
+    const encoder = this.device.createCommandEncoder({ label: 'script-clear' });
+    this.strafeField.clear(encoder, layer);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  /** Each its own submission, since the brush has one uniform buffer. */
+  private paintStrokes(strokes: readonly Stroke[]): void {
+    for (const s of strokes) {
+      const encoder = this.device.createCommandEncoder({ label: 'script-stroke' });
+      const brush = {
+        drawSize: s.size,
+        drawPower: s.power,
+        mode: s.mode,
+        layer: s.layer,
+        drawAngle: s.angle,
+        lineGain: s.gain,
+      };
+      if (s.erase) this.strafeField.erase(encoder, s.uv, s.from, brush);
+      else this.strafeField.draw(encoder, s.uv, s.from, brush);
+      this.device.queue.submit([encoder.finish()]);
+    }
+  }
 
   /**
    * Open the archive and begin recording from the current state.
@@ -3096,7 +3519,8 @@ export class Orchestrator implements CommandBus {
       return;
     }
 
-    const document = toDocument(this.project.configs, this.project.world);
+    const { configs, world, scripting } = this.project;
+    const document = toDocument(configs, world, '', scripting);
     this.configBusy = `Saving ${safe}…`;
     void this.store
       .write(CUSTOM_CATEGORY, safe, document)
@@ -3211,6 +3635,7 @@ export class Orchestrator implements CommandBus {
     // is still inert -- which is the correct outcome and not a lost event: the
     // preference it would record is `strongLogging` itself, which is excluded.
     this.logPreferenceChanges(this.prefs, updated);
+    this.updateScriptLook(updated);
     this.prefs = updated;
     // THE ONE PLACE THE FIELD STRENGTHS REACH THE SIMULATION, because this is the
     // one place preferences change. Pushed rather than read per frame: the value
@@ -3277,6 +3702,10 @@ export class Orchestrator implements CommandBus {
    * failed compile anywhere above leaves the app running on what it had.
    */
   private async rebuildSystem(): Promise<void> {
+    // A script is about this world, and its particles and walls are about to go.
+    this.endScript();
+    if (this.scriptRecorder !== null) this.finishScriptRecording('the world was rebuilt');
+    this.strokes = [];
     const [entityCount, dim] = sizingFor(this.prefs.worldSize);
     const config = selectedConfig(this.project);
     const replacement = await ParticleSystem.create({
@@ -3431,6 +3860,18 @@ export class Orchestrator implements CommandBus {
       advancedDrawing: this.prefs.advancedDrawing,
       advancedLight: this.prefs.advancedLight,
 
+      scripting: this.project.scripting,
+      canUndoScript:
+        this.scriptUndo.of === this.project.scripting && this.scriptUndo.stack.length > 0,
+      scriptRecording:
+        this.scriptRecorder === null
+          ? null
+          : { ticks: this.scriptRecorder.tick, events: this.scriptRecorder.count },
+      scriptPlaying:
+        this.playback === null
+          ? null
+          : { tick: this.playback.player.tick, video: this.playback.video },
+
       ...this.settingsSources(),
     };
   }
@@ -3453,6 +3894,12 @@ export class Orchestrator implements CommandBus {
    */
   projectDocument(): unknown {
     return toDocument(this.project.configs, this.project.world);
+  }
+
+  /** Its script, for a link. Null unless there is one and Scripting is on. */
+  scriptDocument(): unknown | null {
+    const { scripting } = this.project;
+    return scripting.enabled && scripting.script !== null ? writeScripting(scripting) : null;
   }
 
   /** Every user save, unparsed. See `CommandBus.savedDocuments`. */
@@ -3819,7 +4266,7 @@ export class Orchestrator implements CommandBus {
       }),
     );
     await rebuild;
-    this.system.reset();
+    this.resetSimulation();
   }
 
   /**
@@ -3905,4 +4352,26 @@ function asRecord(
     if (typeof value === 'number' || typeof value === 'boolean') out[key] = value;
   }
   return out;
+}
+
+/** A stroke as a script keeps it. */
+function strokeOf(
+  uv: readonly [number, number],
+  from: readonly [number, number],
+  erase: boolean,
+  b: BrushParams,
+): Stroke {
+  const { layer, drawSize: size, drawPower: power, mode, drawAngle: angle, lineGain: gain } = b;
+  return { layer, uv, from, erase, size, power, mode, angle, gain };
+}
+
+/**
+ * How many sixtieths of a second a displayed frame is worth to a script. Part of
+ * one on a faster display, and never more than one: a machine that cannot keep up
+ * plays the script slowly rather than skipping through it. Near enough to one is
+ * one, so that timer jitter does not show as an uneven number of steps.
+ */
+function scriptFrames(dt: number): number {
+  const frames = dt * SCRIPT_FPS;
+  return frames > 0.85 ? 1 : Math.max(0, frames);
 }

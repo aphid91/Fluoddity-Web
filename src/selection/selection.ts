@@ -176,6 +176,11 @@ export class SelectionController<P, R> {
     this.pending.begin(this.host.currentProject());
   }
 
+  /** Forget a click that has not landed yet. */
+  cancel(): void {
+    this.pending.take();
+  }
+
   /**
    * Phase 2: the result. Adopts the winner's rule and records one entry.
    *

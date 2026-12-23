@@ -193,6 +193,10 @@ const CONTROLS_BODY: readonly Block[] = [
     'V: restore most recent checkpoint',
   ],
   [
+    'While a script plays, Space pauses it and anything else ends it and puts ' +
+      'everything back. To make one, tick Scripting in the project panel.',
+  ],
+  [
     'Shift-C: copy a shareable url link to this project to your clipboard',
     'Shift-V: load a project from your clipboard — either a share link or a ' +
       'screenshot with a QR code in it (Ctrl-V does the same)',

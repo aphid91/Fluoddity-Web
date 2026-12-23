@@ -114,6 +114,22 @@ export function buildLinkSection(
   // A DROPDOWN, not three checkboxes: only one splash can be in front, so three
   // boxes would encode a state that cannot exist and would need a rule to
   // resolve. A single choice cannot be ambiguous.
+  const scriptProxy = { value: settings.script };
+  const scriptBlade = folder.addBinding(scriptProxy, 'value', { label: 'Include Script' });
+  (scriptBlade.element as HTMLElement).dataset['setting'] = 'link.script';
+  ctx.tooltip.attach(scriptBlade.element as HTMLElement, {
+    title: 'Include Script',
+    body:
+      'Put this project’s script in the link, which then opens playing it. Needs ' +
+      'Scripting on, under Project. A long script makes a long link: walls and shoves ' +
+      'take the most room.',
+  });
+  scriptBlade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    settings = Object.freeze({ ...settings, script: ev.value });
+    persist();
+  });
+
   const splashProxy = { value: settings.splash ?? '' };
   const splashBlade = folder.addBinding(splashProxy, 'value', {
     label: 'Open Splash',
@@ -177,7 +193,7 @@ export function buildLinkSection(
   // second one ends up between the rule and the row. Anchoring the rule on
   // `previousElementSibling` instead would depend on what Tweakpane happens to
   // have put there.
-  const splashEl = splashBlade.element as HTMLElement;
+  const splashEl = scriptBlade.element as HTMLElement;
   dividerBefore(splashEl);
   noteBefore(
     splashEl,
@@ -200,7 +216,10 @@ export function buildLinkSection(
     // NOTHING TO REFRESH. Every control here is its own source of truth -- the
     // values a link carries are read from the live state when it is built, not
     // mirrored into this tab first. See the header.
-    refresh: () => {},
+    refresh: (s) => {
+      const none = !s.scripting.enabled || s.scripting.script === null;
+      if (scriptBlade.disabled !== none) scriptBlade.disabled = none;
+    },
     settings: () => settings,
   };
 }

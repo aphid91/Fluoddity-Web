@@ -1481,6 +1481,8 @@ undefined behaviour that happens to be unreachable in its case. Do not port that
 
 ### Why it is not saved
 
+(A script does keep the strokes. See "Scripts".)
+
 The texture is megabytes of binary belonging to no `Project`. It is **live-only**:
 not serialized with a config, not in the undo timeline, and Clear Field is the
 only reset. This matches the existing decision to leave canvas trails out of the
@@ -1679,6 +1681,15 @@ shared by the studio and Sand and untouched by restoring defaults. The built-in
 ones leave Light Quality alone, since it is about the machine. The dropdown works
 out its name from the settings, so nothing has to remember which preset is on.
 
+### Brightness, tonemap and bloom
+
+Light view has its own of all three (`lightBrightness`, `lightTonemapSoftness`,
+`lightBloom*`), so tuning one renderer leaves the other alone. `displayFor`
+(`light/lightDisplay.ts`) swaps them in under the ordinary names on the way to the
+assembler, which never knows. The Display settings they replace are greyed out in
+Light view. Being `light*` they go with presets and links. Bloom is off at 0 rather
+than having a flag, because a Light setting is always a number.
+
 ### In a link
 
 Match Lighting Settings, in Project Link Settings, puts every `light*` preference
@@ -1688,14 +1699,99 @@ built-in preset it includes Light Quality.
 
 ### Where the controls are
 
-In the studio they are on screen only in Light view, which the Enable Radiance
-Cascades checkbox in Display turns on, as `L` does. It shows the camera's mode and
-stores nothing. Making presets, and the finer sliders, need Advanced as well. Sand
+In the studio they have a tab of their own, left of Video, that is there only in
+Light view. The Enable Radiance Cascades checkbox in Display turns that on and opens
+the tab; `L` turns it on and leaves you where you are. The checkbox shows the camera's
+mode and stores nothing. Making presets, and the finer sliders, need the tab's own
+Advanced as well. Sand
 has neither checkbox and shows everything.
 
 ### Not there yet
 
 A glow painted per config or per material has no setting.
+
+## Scripts
+
+What someone did while a script was recording, played back at the same physics
+steps. Web only, `src/script/`, after the scripting in
+[Autograd](https://github.com/aphid91/Autograd/tree/Web). The Scripting checkbox
+under Project > Advanced opens its tab.
+
+- **A tick is a physics step since the script began**, not `frameCount`: adopting a
+  child restarts the simulation, which sets that back to zero. Resets are events, and
+  ticks run on through them.
+- **A script starts from a reset**, so the same steps do the same things. On one
+  machine a replay is pixel for pixel the same at any speed. Another GPU, or another
+  World Size, drifts, which is why the next point matters.
+- **It records results, not commands.** `ScriptRecorder.observe` compares the app with
+  a frame ago and writes down what is different, so undo, presets and commands that do
+  not exist yet are all recorded without being told about. A child is the rule it has,
+  not a click on a particle. Only resets, strokes and the physics itself are reported,
+  because they leave nothing behind to compare.
+- **The archive's log is not used for this**, though it looks like it should be: it
+  has no steps, no camera and no strokes, and keeps only where a drag ended.
+- **Events land between steps, not frames.** At another speed they fall in the middle
+  of one, so the Orchestrator runs that frame as several submissions (`FramePlan`): a
+  buffer write takes effect before a whole submission, never inside one.
+
+### Speed and smoothing
+
+Smoothing is in seconds and the rate that ties seconds to steps is itself scripted, so
+`Timeline` integrates the eased rate once and everything maps through it. **A change of
+rate is always eased in its slower part**: speeding up starts at its tick, slowing down
+is over by its tick. What someone slowed down to watch is watched slowly.
+
+The camera and sliders go through a low-pass forward and then back, which has no lag.
+Sliders are eased only between jumps (a new behavior, a loaded project), so that nothing
+leaks from one creature into the next. Counts, choices and seeds are never eased.
+
+A second is 60 frames whatever the display, and a machine that cannot keep up plays
+slowly rather than skipping.
+
+### Playing takes over, and gives everything back
+
+`playScript` keeps the project, preferences, camera, tool, highlight, pause and a copy
+of the wall field, and `endScript` puts them back. The particles stay as they are, under
+the old rules. A script's settings go through `installSettings`, never
+`adoptPreferences`, so they are not stored, logged or undoable.
+
+Any input ends it (`endScriptOnInput` in `main.ts`, and any other command), apart from
+Space. That input does nothing else: it was aimed at a picture about to go. **A video is
+the exception**, and only its own end stops it.
+
+### What comes from where
+
+| | |
+|---|---|
+| Settings the script changes | The script, from their value when it was recorded |
+| The rest of the project | The project as it is now, edits and all |
+| Preferences that decide the picture, and the view | The script's `look` |
+| Physics rate, camera | The script |
+| Walls and trails | Those drawn now; the script's own if there are none |
+| Light Quality, World Size, aspect | The viewer's |
+
+`look` is there because preferences are not saved with a project, and a shared script
+has to bring its picture along. It follows the user's edits (`updateScriptLook`), so on
+the author's own screen it is never different from what they have set.
+
+Walls are kept as the strokes that made them (`Orchestrator.strokes`): exact, and small
+beside the texture.
+
+### Saving
+
+Scripting is a field of `Project`, saved in the document's `scripting` block, which is
+left out when empty. Undo leaves it alone: `setScripting` puts an edit into every state
+on the timeline that had the old one, found by identity, so undoing a slider does not
+take a script away and undoing a load brings back the one from before it. The tab has an
+undo of its own.
+
+A project link has it only with Include Script ticked, compressed after the project
+(`&s=`), so a link cut short loses the script and not the project. Such a link plays by
+itself once any splash, calibration and prompt are done with. `?present=<name>` does the
+same for a preset.
+
+`readScripting` treats every script as a stranger's: anything malformed is dropped, and
+only that.
 
 ## The Camera field
 

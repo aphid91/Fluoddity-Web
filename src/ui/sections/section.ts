@@ -51,6 +51,8 @@ export interface SectionContext extends ControlContext {
    * appears, the per-panel baking is the thing that is wrong.
    */
   readonly advancedFor: (field: ViewPrefField) => boolean;
+  /** Bring the Scripting tab forward. The host says where it is. */
+  readonly openScripting?: () => void;
   /** Ask the panel to rebuild itself. Used by the tier toggles. */
   readonly requestRebuild: () => void;
   /**

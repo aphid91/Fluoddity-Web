@@ -193,6 +193,10 @@ export interface RecordingSettings {
    * per recorded frame. Means nothing in the other views.
    */
   readonly lightPerSample: boolean;
+  /** Record the project's script being played, rather than the live app. */
+  readonly followScript: boolean;
+  /** ... at this many of its steps for each it was recorded with. */
+  readonly scriptSpeed: number;
 }
 
 /**
@@ -219,7 +223,13 @@ export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = Object.freeze({
   motionBlurSamples: 60,
   // Off: it multiplies the cost of the light by the sample count.
   lightPerSample: false,
+  followScript: false,
+  scriptSpeed: 1,
 });
+
+/** How many times its recorded rate a script may be filmed at. */
+export const MIN_SCRIPT_SPEED = 0.25;
+export const MAX_SCRIPT_SPEED = 32;
 
 /** Total VIDEO frames the export will produce. */
 export function frameCount(settings: RecordingSettings): number {
@@ -415,6 +425,13 @@ export function withMotionBlurSamples(
     ...settings,
     motionBlurSamples: clampInt(samples, 1, settings.physicsSteps),
   };
+}
+
+/** A speed within bounds, or the default for anything that is not a number. */
+export function scriptSpeedFrom(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(MAX_SCRIPT_SPEED, Math.max(MIN_SCRIPT_SPEED, value))
+    : DEFAULT_RECORDING_SETTINGS.scriptSpeed;
 }
 
 /** Set whether Light view is lit afresh for every blur sample. */
@@ -673,6 +690,8 @@ export function loadRecordingSettings(
     physicsSteps,
     motionBlurSamples,
     lightPerSample: stored['lightPerSample'] === true,
+    followScript: stored['followScript'] === true,
+    scriptSpeed: scriptSpeedFrom(stored['scriptSpeed']),
   });
 }
 

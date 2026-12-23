@@ -44,6 +44,7 @@ import {
   type WorldSettings,
   makeWorldSettings,
 } from '../particleSystem/config.ts';
+import { NO_SCRIPTING, type Scripting } from '../script/script.ts';
 
 /** Name used before anything has been saved or loaded. */
 export const UNTITLED = 'Untitled';
@@ -62,6 +63,11 @@ export interface Project {
   readonly world: WorldSettings;
   readonly name: string;
   readonly selected: number;
+  /**
+   * The project's script. Saved with it, but not undoable: `History.replace` puts
+   * an edit of it into every state that had it.
+   */
+  readonly scripting: Scripting;
 }
 
 /**
@@ -80,6 +86,7 @@ export function makeProject(init: {
   readonly world?: WorldSettings;
   readonly name?: string;
   readonly selected?: number;
+  readonly scripting?: Scripting | undefined;
 }): Project {
   if (init.configs.length === 0) {
     throw new Error('a Project must contain at least one config');
@@ -93,6 +100,7 @@ export function makeProject(init: {
     world: init.world ?? makeWorldSettings(),
     name: init.name ?? UNTITLED,
     selected,
+    scripting: init.scripting ?? NO_SCRIPTING,
   });
 }
 
@@ -138,13 +146,18 @@ export function configCount(project: Project): number {
 export function withConfigs(
   project: Project,
   configs: readonly SimulationConfig[],
-  opts: { readonly name?: string; readonly world?: WorldSettings } = {},
+  opts: {
+    readonly name?: string;
+    readonly world?: WorldSettings;
+    readonly scripting?: Scripting;
+  } = {},
 ): Project {
   return makeProject({
     configs,
     world: opts.world ?? project.world,
     name: opts.name ?? project.name,
     selected: project.selected,
+    scripting: opts.scripting ?? project.scripting,
   });
 }
 

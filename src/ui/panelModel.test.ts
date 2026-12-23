@@ -31,6 +31,7 @@ import assert from 'node:assert/strict';
 import {
   DEBUG,
   PROJECT,
+  SCRIPTING,
   SETTINGS,
   TRANSPORT,
   type SectionId,
@@ -43,10 +44,10 @@ function allSections() {
   return [...leftSections(), ...rightSections()];
 }
 
-test('the left panel is the project, the right is the settings host', () => {
+test('the left panel is the project and its script, the right is the settings host', () => {
   assert.deepEqual(
     leftSections().map((s) => s.id),
-    [PROJECT] as readonly SectionId[],
+    [PROJECT, SCRIPTING] as readonly SectionId[],
   );
   assert.deepEqual(
     rightSections().map((s) => s.id),

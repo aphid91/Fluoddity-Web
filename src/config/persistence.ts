@@ -53,6 +53,8 @@ import {
   makeSimulationConfig,
   makeWorldSettings,
 } from '../particleSystem/config.ts';
+import { type Scripting } from '../script/script.ts';
+import { readScripting, writeScripting } from '../script/scriptDocument.ts';
 import { cohortSlotCount } from '../particleSystem/configSlots.ts';
 import { mutateRuleV1, ruleSeedV1 } from './mutationV1.ts';
 
@@ -88,6 +90,8 @@ export interface SavedConfig {
   readonly configs: readonly SimulationConfig[];
   readonly world: WorldSettings;
   readonly notes: string;
+  /** Additive, like `notes`: a file without it has no script. */
+  readonly scripting?: Scripting;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +328,7 @@ export function fromDocument(data: unknown, where = 'config'): SavedConfig {
     configs,
     world,
     notes: typeof raw['notes'] === 'string' ? raw['notes'] : '',
+    scripting: readScripting(raw['scripting']),
   };
 }
 
@@ -434,6 +439,8 @@ function configToDocument(config: SimulationConfig): unknown {
  * as an ignored placeholder, which makes that a type error instead of a silent
  * one.
  *
+ * `scripting` likewise is only there when there is some.
+ *
  * `notes` is OMITTED when empty rather than written as null, matching the
  * Python.
  */
@@ -441,6 +448,7 @@ export function toDocument(
   configs: readonly SimulationConfig[],
   world: WorldSettings,
   notes = '',
+  scripting: Scripting | null = null,
 ): unknown {
   const doc: Record<string, unknown> = {
     version: FORMAT_VERSION,
@@ -452,6 +460,8 @@ export function toDocument(
     configs: configs.map(configToDocument),
   };
   if (notes) doc['notes'] = notes;
+  const script = scripting === null ? null : writeScripting(scripting);
+  if (script !== null) doc['scripting'] = script;
   return doc;
 }
 

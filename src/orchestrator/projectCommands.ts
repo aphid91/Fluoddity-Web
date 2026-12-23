@@ -13,6 +13,7 @@
  * (`project_commands.py:79-80`).
  */
 
+import { NO_SCRIPTING } from '../script/script.ts';
 import { type Project, withConfigs } from '../project/project.ts';
 import type { SavedConfig } from '../config/persistence.ts';
 
@@ -73,5 +74,9 @@ export function loadSavedInto(
   name: string,
   saved: SavedConfig,
 ): Project {
-  return withConfigs(project, saved.configs, { name, world: saved.world });
+  return withConfigs(project, saved.configs, {
+    name,
+    world: saved.world,
+    scripting: saved.scripting ?? { ...NO_SCRIPTING },
+  });
 }

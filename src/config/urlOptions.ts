@@ -101,6 +101,10 @@ export interface UrlOptions {
   readonly name: string | null;
   /** The proposed preferences. Empty when the link asked for none. */
   readonly settings: ProposedSettings;
+  /** `?present` or `?present=Name`: play the project's script straight away. */
+  readonly present: boolean;
+  /** The `Name` above: a preset to open. */
+  readonly presentName: string | null;
 }
 
 /**
@@ -265,6 +269,8 @@ export interface LinkSettings {
   /** Not only "match": the link opens in Light view whatever the sender is in. */
   readonly light: boolean;
   // --- unprompted: these just happen ---
+  /** Put the project's script in, which the link then opens playing. */
+  readonly script: boolean;
   readonly splash: SplashVariant | null;
   /** Empty for the `Shared-<current>` default. */
   readonly projectName: string;
@@ -278,6 +284,7 @@ export const DEFAULT_LINK_SETTINGS: LinkSettings = Object.freeze({
   tonemapSoftness: false,
   trailMap: false,
   light: false,
+  script: false,
   splash: null,
   projectName: '',
 });
@@ -321,7 +328,7 @@ export function buildLinkQuery(
 
   // Every parameter this function owns is cleared first, so a box the user has
   // just UNTICKED leaves no trace of a previous copy behind.
-  for (const key of [...NUMERIC_FIELDS, 'trailmap', 'light', 'splash', 'name']) {
+  for (const key of [...NUMERIC_FIELDS, 'trailmap', 'light', 'splash', 'name', 'present']) {
     params.delete(key);
   }
 
@@ -441,7 +448,13 @@ export function parseUrlOptions(search: string): UrlOptions {
     delete settings.cameraMode;
   }
 
-  return { splash, name, settings };
+  return {
+    splash,
+    name,
+    settings,
+    present: params.has('present'),
+    presentName: params.get('present') || null,
+  };
 }
 
 /**
@@ -502,6 +515,7 @@ export function loadLinkSettings(
     tonemapSoftness: bool('tonemapSoftness'),
     trailMap: bool('trailMap'),
     light: bool('light'),
+    script: bool('script'),
     splash:
       typeof splash === 'string' && (SPLASH_VARIANTS as readonly string[]).includes(splash)
         ? (splash as SplashVariant)
