@@ -40,7 +40,8 @@
 #include "freeList.wgsl"
 #include "stampBox.wgsl"
 
-@group(0) @binding(0) var<storage, read_write> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read_write> entities : array<vec4f>;
+#include "entityStore.wgsl"
 // MUST be named exactly `freelist`: `freeListOps.wgsl` names it rather than
 // taking a pointer, because a storage pointer parameter needs a language
 // feature that is not baseline WebGPU.
@@ -101,7 +102,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     let pos = stamp_remap_point(u, e_pos(source));
     placed.pos_vel = vec4f(pos, e_vel(source));
 
-    entities[slot] = placed;
+    store_entity(slot, placed);
 
     // RECORD HOW FAR UP THE BUFFER THIS WENT. The mark is an exclusive bound --
     // every pass covers [0, mark) -- so a particle at `slot` requires a mark of

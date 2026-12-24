@@ -4,10 +4,12 @@
  * The GPU-side protocol -- how a slot is taken and returned, and why creation
  * and deletion must be separate passes -- lives in `src/shaders/freeList.wgsl`.
  * This module is only the arithmetic and the initial contents, and is a LEAF: it
- * imports nothing and touches no GPU resource, so it can be unit-tested under
+ * imports only `layout.ts` and touches no GPU resource, so it can be unit-tested under
  * `node --test` without a browser. That is the same reason `dispatch.ts` and
  * `sizing.ts` are their own modules.
  */
+
+import { ENTITY_STRIDE, entityConfigLane } from './layout.ts';
 
 /**
  * Bytes before `slots` begins: the `atomic<u32> head`.
@@ -103,19 +105,15 @@ export const DEAD_CONFIG = -1;
  * `Int32Array` over the same memory is how the `i32` is written into a `f32`
  * lane -- the host-side spelling of the shader's `bitcast<f32>(config_index)`.
  *
- * Offsets come from the layout fixture via `ENTITY_STRIDE` and the lane index
- * below, so this cannot drift from `common.wgsl` without `layout.ts` noticing.
+ * Offsets come from `layout.ts`, which knows how the buffer is split and checks
+ * itself against the layout fixture.
  */
 export function deadEntityBytes(entityCount: number): ArrayBuffer {
   const count = Math.max(0, entityCount);
-  // Entity is { pos_vel: vec4, misc: vec4 }; config_index is misc.y, so float
-  // lane 5 of 8. Asserted against the fixture by `freeList.test.ts`.
-  const FLOATS_PER_ENTITY = 8;
-  const CONFIG_INDEX_LANE = 5;
-  const buffer = new ArrayBuffer(count * FLOATS_PER_ENTITY * 4);
+  const buffer = new ArrayBuffer(count * ENTITY_STRIDE);
   const ints = new Int32Array(buffer);
   for (let i = 0; i < count; i++) {
-    ints[i * FLOATS_PER_ENTITY + CONFIG_INDEX_LANE] = DEAD_CONFIG;
+    ints[entityConfigLane(i, count)] = DEAD_CONFIG;
   }
   return buffer;
 }

@@ -28,7 +28,8 @@
 #include "common.wgsl"
 #include "stampBox.wgsl"
 
-@group(0) @binding(0) var<storage, read>       entities : array<Entity>;
+@group(0) @binding(0) var<storage, read>       entities : array<vec4f>;
+#include "entityLoad.wgsl"
 @group(0) @binding(1) var<storage, read_write> partials : array<u32>;
 @group(0) @binding(2) var<uniform>             u        : StampUniforms;
 
@@ -49,7 +50,7 @@ fn main(
     // below, and a workgroup whose tail returned early would deadlock on them.
     var hit = 0u;
     if (index < entity_count()) {
-        let e = entities[index];
+        let e = load_entity(index);
         // DEAD FIRST. `e_is_dead` must be tested before anything reads the
         // particle's position as meaningful -- a dead slot's position is
         // whatever was left there, and could easily fall inside the box.

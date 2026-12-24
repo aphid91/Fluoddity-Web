@@ -30,7 +30,7 @@
 // recorded its cohort.
 //
 // **THE COHORT IS PASSED IN, NOT DERIVED.** `get_cohort` divides by
-// `arrayLength(&entities)`, so reproducing it would need the entity count the
+// `entity_capacity()`, so reproducing it would need the entity count the
 // session was running at -- a property of the machine, not of the project, and
 // deliberately not in the archive. `entityPick.wgsl` already floors the cohort
 // before reporting it (`result.cohort = floor(cohort)`), and `derive_entity_rule`

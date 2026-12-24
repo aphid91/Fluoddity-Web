@@ -36,7 +36,10 @@
 #include "common.wgsl"
 #include "stampBox.wgsl"
 
-@group(0) @binding(0) var<storage, read>       src      : array<Entity>;
+// The world's particles, split as entityLoad.wgsl describes. `dst` is a STAMP,
+// which is not: whole Entities, packed.
+@group(0) @binding(0) var<storage, read>       entities : array<vec4f>;
+#include "entityLoad.wgsl"
 @group(0) @binding(1) var<storage, read_write> dst      : array<Entity>;
 // The scanned partials: element w is the number of matched particles in all
 // workgroups before w.
@@ -71,7 +74,7 @@ fn main(
     // `stampBox.wgsl` rather than being written out twice.
     var hit = 0u;
     if (index < entity_count()) {
-        let e = src[index];
+        let e = load_entity(index);
         if (!e_is_dead(e) && stamp_box_contains(stamp_src_min(u), stamp_src_max(u), e_pos(e))) {
             hit = 1u;
         }
@@ -132,5 +135,5 @@ fn main(
     //
     // It also keeps this a pure 32-byte copy, so a captured scene restored into
     // an unchanged world is bit-identical rather than arithmetically close.
-    dst[destination] = src[index];
+    dst[destination] = load_entity(index);
 }

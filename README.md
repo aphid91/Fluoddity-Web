@@ -230,7 +230,7 @@ errors, but only in a browser, so the Node suite would never have seen them.
 | `src/prefs/` | `preferences.ts` — the full editor-preference set, `localStorage`-backed |
 | `src/ui/` | `settingsSpec.ts` (the 35-entry registry); the panel — `panel.ts` (the shell), `sections/` (one per panel section), `controls.ts` + `gatedControl.ts` (registry entry → widget), `menuBar.ts`, `dialogs.ts`, `tooltip.ts`; its pure leaves — `gating.ts`, `reveal.ts`, `gateState.ts`, `previewSession.ts`, `panelModel.ts`, `formatValue.ts`; and the input layer — `inputState.ts` (the snapshot), `inputTracker.ts` (pure accumulator), `hotkeys.ts` (the table), `inputBinding.ts` (the DOM listeners) |
 | `src/testing/` | Test-only access to the parity goldens |
-| `src/shaders/` | Shared shaders — `common.wgsl`, `fullscreenQuad.wgsl` |
+| `src/shaders/` | Shared shaders — `common.wgsl`, `fullscreenQuad.wgsl`, and `entityLoad.wgsl` / `entityStore.wgsl`, the only way to read or write a particle: the entity buffer holds every `pos_vel`, then every `misc`, so that the physics can leave the second half out of the GPU's cache |
 
 Every module that imports a `.wgsl` file is untestable under `node --test`,
 because `#include` resolution is a Vite plugin. That is why each has a pure leaf
@@ -353,7 +353,7 @@ rasterizes into the canvas:
   reads through `world_to_uv`. The splat is now an atomic deposit in
   `entityUpdate.wgsl` that indexes the canvas by texture row directly, so it
   needs no flip — `shaders.test.ts` asserts that it has none, and that the
-  canvas pass drains the same rows it writes.
+  canvas pass reads the same rows it writes.
 
 Both flips were originally wrong, and **neither looked like an upside-down picture.**
 The canvas is a feedback loop, so reading the mirrored row makes the decay and

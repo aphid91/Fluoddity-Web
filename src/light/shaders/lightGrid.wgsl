@@ -21,7 +21,8 @@
 #include "lightCommon.wgsl"
 
 @group(0) @binding(0) var<uniform> u : LightUniforms;
-@group(0) @binding(1) var<storage, read> entities : array<Entity>;
+@group(0) @binding(1) var<storage, read> entities : array<vec4f>;
+#include "entityLoad.wgsl"
 // DEPOSITS per pixel: glow as (Y, Cx, Cy), shadow, then the way each lamp is
 // heading, times its Y. Fixed point, as WGSL has no float atomics.
 @group(0) @binding(2) var<storage, read_write> deposits : array<atomic<i32>>;
@@ -75,7 +76,7 @@ fn survey(@builtin(global_invocation_id) gid: vec3u) {
     // were not dealt out by index too.
     let stride = max(1u, count / SURVEYED);
     let index = gid.x * stride + ((gid.x * 2654435769u) >> 8u) % stride;
-    let e = entities[index];
+    let e = load_entity(index);
     if (e_is_dead(e)) { return; }
     for (var k = 0; k < 2; k++) {
         let signal = signal_of(k);
@@ -111,7 +112,7 @@ fn wall_density(push: vec2f) -> f32 {
 @compute @workgroup_size(256)
 fn splat(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= u32(u.grid.z)) { return; }
-    let e = entities[gid.x];
+    let e = load_entity(gid.x);
     if (e_is_dead(e)) { return; }
 
     let at = grid_place(e);
@@ -258,7 +259,7 @@ const MAX_ALBEDO : f32 = 0.7;
 @compute @workgroup_size(256)
 fn colors(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= u32(u.grid.z)) { return; }
-    let e = entities[gid.x];
+    let e = load_entity(gid.x);
     if (e_is_dead(e)) { return; }
     let at = grid_place(e);
     let entry = u.swatches[clamp(e_config_index(e), 0, SWATCH_COLOR_COUNT - 1)];

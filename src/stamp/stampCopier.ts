@@ -33,6 +33,7 @@
 import { compileModule } from '../gpu/shaderModule.ts';
 import type { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import type { StrafeField } from '../strafeField/strafeField.ts';
+import type { FieldLayer } from '../strafeField/fieldLayer.ts';
 // The formats the shadow textures must match. A copy between textures of
 // different formats is a validation error, so these come from the same
 // constants the sources are created with rather than being restated.
@@ -154,6 +155,8 @@ export class StampCopier {
    */
   private vramCanvas: VramLayer | null = null;
   private vramField: VramLayer | null = null;
+  /** Which of the field's layers held paint when `vramField` was taken. */
+  private vramFieldPainted: ReadonlySet<FieldLayer> = new Set();
 
   private constructor(device: GPUDevice, system: ParticleSystem, field: StrafeField) {
     this.device = device;
@@ -493,6 +496,7 @@ export class StampCopier {
       this.vramField,
       'field',
     );
+    this.vramFieldPainted = new Set(this.field.painted);
   }
 
   /** The VRAM-resident canvas layer from the last capture, if any. */
@@ -503,6 +507,11 @@ export class StampCopier {
   /** The VRAM-resident field layer from the last capture, if any. */
   get capturedField(): VramLayer | null {
     return this.vramField;
+  }
+
+  /** The layers that held paint in `capturedField`. */
+  get capturedPainted(): ReadonlySet<FieldLayer> {
+    return this.vramFieldPainted;
   }
 
   /** The packed particle block from the last capture. */

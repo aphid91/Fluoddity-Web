@@ -83,7 +83,8 @@
 //
 // Bindings 0 and 1 are fixed project-wide -- see the table in common.wgsl.
 
-@group(0) @binding(0) var<storage, read_write> entities : array<Entity>;
+@group(0) @binding(0) var<storage, read_write> entities : array<vec4f>;
+#include "entityStore.wgsl"
 @group(0) @binding(1) var<storage, read>       configs  : array<ConfigData>;
 // How the config buffer is laid out -- see configSlots.ts. On in the studio,
 // where slot i is cohort i and a particle's slot follows its index; off in sand,
@@ -107,8 +108,8 @@ override CONFIG_PER_COHORT: bool = false;
 
 // THE SPLAT ACCUMULATOR: this step's trail deposits, one (x, y) i32 pair per
 // canvas pixel, interleaved, at SPLAT_FIXED_SCALE counts per canvas unit. Every
-// live particle adds to it here -- see `deposit` -- and canvas.wgsl drains it
-// into the canvas and zeroes it, so it is empty again by the next step.
+// live particle adds to it here -- see `deposit` -- then canvas.wgsl adds it to
+// the canvas and the host clears it, so it is empty again by the next step.
 @group(0) @binding(4) var<storage, read_write> splat : array<atomic<i32>>;
 
 // The desktop's loose uniforms, gathered into one struct. `canvas_res` is the
@@ -119,7 +120,7 @@ struct EntityUpdateUniforms {
     canvas_res : vec4f,
     // xy: shove center (world)   z: strength (signed; 0 is off)   w: size
     shove      : vec4f,
-    // x: frame_count(i)   y: strafe_field_active(i)
+    // x: frame_count(i)   y: painted_layers(i): bit 0 walls, bit 1 trails
     // z: walls_strength   w: trails_strength
     //
     // The two strengths took the vec4's LAST TWO SPARE LANES rather than a new
@@ -128,7 +129,8 @@ struct EntityUpdateUniforms {
     // deliberately not in `WorldData`: a downloaded config must not carry someone
     // else's decision to mute the walls they painted and you did not.
     flags      : vec4f,
-    // x: camera walls strength   y: camera trails strength   zw: reserved
+    // x: camera walls strength   y: camera trails strength
+    // z: store_misc(i)           w: reserved
     //
     // Both zero while no camera runs, and `get_camera` then skips the sample.
     // A NEW vec4 rather than more spare lanes: `flags` had none left.
@@ -139,10 +141,9 @@ struct EntityUpdateUniforms {
 @group(1) @binding(0) var canvas_texture       : texture_2d<f32>;
 @group(1) @binding(1) var canvas_sampler       : sampler;
 // The painted Strafe Field (see strafe_field/). Displaces particles directly,
-// bypassing velocity. Inactive until the module binds a texture -- the sample
-// is skipped entirely rather than reading an unbound one. Step 4 always binds a
-// 1x1 dummy with the flag off (WebGPU validates bind groups regardless of
-// whether the shader reads them, unlike GL).
+// bypassing velocity. Each layer is sampled only once something has been painted
+// into it -- see `walls_painted`. A texture is bound either way (WebGPU validates
+// bind groups regardless of whether the shader reads them, unlike GL).
 @group(1) @binding(2) var strafe_field_texture : texture_2d<f32>;
 @group(1) @binding(3) var strafe_field_sampler : sampler;
 // The camera's vector field (see webcam/). Rebuilt from the camera picture on
@@ -153,7 +154,13 @@ struct EntityUpdateUniforms {
 @group(1) @binding(4) var camera_field_texture : texture_2d<f32>;
 
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
-fn strafe_field_active() -> bool { return bitcast<i32>(u.flags.y) != 0; }
+// Whether either painted layer holds anything. PER LAYER because their readers
+// differ: walls cost one fetch per particle, trails one per sensor. An unpainted
+// layer is all zeros, so skipping its fetch changes nothing but the time.
+fn walls_painted() -> bool { return (bitcast<i32>(u.flags.y) & 1) != 0; }
+fn trails_painted() -> bool { return (bitcast<i32>(u.flags.y) & 2) != 0; }
+// Whether this sub-step's particles will be LOOKED AT -- see the commit in `main`.
+fn store_misc() -> bool { return bitcast<i32>(u.camera.z) != 0; }
 fn canvas_res() -> vec2f { return u.canvas_res.xy; }
 // Already multiplied by the old STRAFE_FIELD_GAIN host-side, so this is the whole
 // factor -- do not reapply that constant here. See `get_walls`.
@@ -263,16 +270,14 @@ fn pR(p: vec2f, a: f32) -> vec2f {
 // the same reason get_can does: past the edge, wrap reads the far side and every
 // other mode reads the edge.
 //
-// ONE SAMPLE, BOTH LAYERS. The texture is rgba16float -- walls in rg, trails in
-// ba (see `FIELD_FORMAT`) -- and the two callers below take the half they want.
-// Sampling it twice would cost a second fetch for data the first one already
-// returned.
+// BOTH LAYERS COME BACK. The texture is rgba16float -- walls in rg, trails in ba
+// (see `FIELD_FORMAT`) -- and the two callers below take the half they want,
+// each after checking that its half has been painted at all.
 //
 // DECLARED ABOVE `get_can` BECAUSE `get_can` CALLS IT. WGSL requires a function
 // to be declared before it is used, unlike GLSL's more forgiving rules -- and the
 // error a wrong order produces here names the callee, not the ordering.
 fn get_field(p: vec2f, bc: i32) -> vec4f {
-    if (!strafe_field_active()) { return vec4f(0.0); }
     let res = u.canvas_res.zw;
     return textureSampleLevel(strafe_field_texture, strafe_field_sampler,
                               world_to_uv_bc(p, res, bc), 0.0);
@@ -306,8 +311,9 @@ fn get_camera(p: vec2f, bc: i32, strength: f32) -> vec2f {
 // field changes on upgrade. What the slider buys is the ability to mute a painted
 // set of walls (0.0) or lean on it (4.0) without repainting.
 fn get_walls(p: vec2f, bc: i32) -> vec2f {
-    return get_field(p, bc).rg * walls_strength()
-         + get_camera(p, bc, camera_walls_strength());
+    var push = get_camera(p, bc, camera_walls_strength());
+    if (walls_painted()) { push += get_field(p, bc).rg * walls_strength(); }
+    return push;
 }
 
 // Which way is "down" for this particle, shared by all three gravity channels.
@@ -403,8 +409,8 @@ fn get_can(p: vec2f, bc: i32, bias: vec2f, weight: f32) -> vec4f {
     //
     // THE CAMERA, when it feeds Trails, rides this same addition for the same
     // reason: to a particle it is one more trail it did not lay itself.
-    let painted = get_field(p, bc).ba * trails_strength()
-                + get_camera(p, bc, camera_trails_strength());
+    var painted = get_camera(p, bc, camera_trails_strength());
+    if (trails_painted()) { painted += get_field(p, bc).ba * trails_strength(); }
     return trail + vec4f(painted + bias, 0.0, 0.0);
 }
 
@@ -457,7 +463,7 @@ fn safenorm(p: vec2f) -> vec2f {
 // get_cohort now lives in rule.wgsl (the picker needs the same cohort to derive
 // the same rule). It takes the entity count as a THIRD ARGUMENT there, because
 // a shared function cannot name a binding that the two including shaders
-// qualify differently -- so every call below passes arrayLength(&entities).
+// qualify differently -- so every call below passes entity_capacity().
 
 // Decide which ConfigData slot an entity uses. See configSlots.ts for the layout.
 //
@@ -471,7 +477,7 @@ fn safenorm(p: vec2f) -> vec2f {
 // a reset frame, which sand never runs (see the dead-particle note in `main`).
 fn assign_config_index(index: u32) -> i32 {
     if (!CONFIG_PER_COHORT) { return 0; }
-    return i32(floor(get_cohort(index, configs[0], arrayLength(&entities))));
+    return i32(floor(get_cohort(index, configs[0], entity_capacity())));
 }
 
 // Where an entity starts, per the config's initial-conditions mode.
@@ -503,7 +509,7 @@ fn grid_cells(cohorts: i32, extent: vec2f) -> vec2f {
 // Grid and Ring are expressed in world extent rather than the reference's
 // inline aspect fudge, so they stay correct on a non-square canvas.
 fn initial_position(index: u32, config: ConfigData) -> vec2f {
-    let cohort_val = get_cohort(index, config, arrayLength(&entities));
+    let cohort_val = get_cohort(index, config, entity_capacity());
     let extent = world_half_extent_from_res(canvas_res());
 
     // vec2(x) in GLSL is a SPLAT, not a (x, 0) constructor -- vec2f(x) here
@@ -631,21 +637,43 @@ fn deposit(index: u32, pos: vec2f, vel: vec2f, size: f32, weight: f32) {
     atomicAdd(&splat[i + 1u], fixed.y);
 }
 
+// The size every particle is reset to. In the studio nothing else ever sets one,
+// which is what lets `load_for_step` recompute it instead of reading it.
+fn reset_size() -> f32 { return 0.0015 / world_sqrt_world_size(u.world); }
+
+// This particle's state, reading as little of the buffer as this app allows.
+//
+// THE STUDIO SKIPS `misc`. Of its four lanes the size is a constant, the config
+// slot is recomputed from the index every step (assign_config_index), and the
+// colour is written here but never read. So 16 bytes per particle do, and the
+// other half of the buffer stays out of the cache -- which is what it was split
+// for (entityLoad.wgsl).
+//
+// EXCEPT TO ASK WHETHER IT IS DEAD, which only `misc` can say. A dead particle's
+// pos_vel is all zeros (make_entity_dead), so only those need the second read. A
+// live one that happens to be all zeros takes it too, and gets the right answer.
+//
+// SAND READS BOTH: its particles carry a slot and a size of their own.
+fn load_for_step(index: u32) -> Entity {
+    let pos_vel = entities[index];
+    if (!CONFIG_PER_COHORT || all(pos_vel == vec4f(0.0))) { return load_entity(index); }
+    return make_entity(pos_vel.xy, pos_vel.zw, reset_size(), 0, vec2f(0.0));
+}
+
 // Return an entity to its initialization state.
 //
 // NOTE: this writes the entity buffer ITSELF, so every caller must return
-// immediately after -- a later `entities[index]=...` would clobber it.
+// immediately after -- a later write would clobber it.
 fn reset(index: u32, config: ConfigData) {
-    let size = select(0.0, 0.0015 / world_sqrt_world_size(u.world),
-                      index < arrayLength(&entities));
-    let cohort_val = get_cohort(index, config, arrayLength(&entities));
+    let size = select(0.0, reset_size(), index < entity_capacity());
+    let cohort_val = get_cohort(index, config, entity_capacity());
 
     let pos = initial_position(index, config);
     let vel = 0.00005 * (vec2f(hash(vec2f(cohort_val, f32(index))),
                                hash(vec2f(cohort_val, pos.y))) * 2.0 - 1.0);
 
     // store to persistent entity buffer
-    entities[index] = make_entity_reset(pos, vel, size, assign_config_index(index));
+    store_entity(index, make_entity_reset(pos, vel, size, assign_config_index(index)));
     // A respawned particle deposits where it landed. Not on frame 0: that is
     // the reset sentinel, the canvas pass is clearing, and it must not be
     // immediately re-dirtied (particle_system.py:259-275).
@@ -776,9 +804,9 @@ fn calculate_entity_behavior(L_in: vec2f, R_in: vec2f, axis: vec2f, slot: i32,
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let index = gid.x;
-    if (index >= arrayLength(&entities)) { return; }
+    if (index >= entity_capacity()) { return; }
 
-    let e = entities[index];
+    let e = load_for_step(index);
 
     let fc = frame_count();
 
@@ -818,10 +846,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let sqrt_world_size = world_sqrt_world_size(u.world);
     let canvas_resolution = canvas_res();
 
-    let cohort = get_cohort(index, config, arrayLength(&entities));
+    let cohort = get_cohort(index, config, entity_capacity());
     // Hazard Rate == probability each frame that this particle's life ends
     let hazard_hit = cfg_hazard_rate(config)
-        > hash(vec2f(f32(index) / f32(arrayLength(&entities)), f32(fc)));
+        > hash(vec2f(f32(index) / f32(entity_capacity()), f32(fc)));
 
     // frame_count == 0 signals a simulation reset
     if (fc == 0) { reset(index, config); return; }
@@ -840,7 +868,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             reset(index, config);
         } else {
             free_list_give(index);
-            entities[index] = make_entity_dead();
+            store_entity(index, make_entity_dead());
         }
         return;
     }
@@ -1120,12 +1148,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     else if (bc == BC_KILL) {
         if (any(abs(pos) > world_half_extent_from_res(canvas_resolution))) {
             free_list_give(index);
-            entities[index] = make_entity_dead();
+            store_entity(index, make_entity_dead());
             return; // the entity buffer is written above
         }
     }
 
     // Commit new entity state to buffers, and lay its trail from there.
-    entities[index] = make_entity(pos, vel, e_size(e), config_index, col_params);
+    //
+    // `misc` ONLY WHEN SOMEONE WILL LOOK. The colour in it is for the renderer, so
+    // the host asks for it on the sub-steps it draws and on the last of the frame
+    // (`runFrame`), and what a paused frame, a pick or a stamp then reads is
+    // complete. Its other lanes cannot go stale: sand's do not change here, and
+    // the studio does not read them back.
+    if (store_misc()) {
+        store_entity(index, make_entity(pos, vel, e_size(e), config_index, col_params));
+    } else {
+        entities[index] = vec4f(pos, vel);
+    }
     deposit(index, pos, vel, e_size(e), trail_weight);
 }

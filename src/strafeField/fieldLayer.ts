@@ -60,6 +60,17 @@ export const LAYER_INDEX: Readonly<Record<FieldLayer, number>> = {
   trails: 1,
 };
 
+/** Which layers of an rgba texel array hold anything but zeros. */
+export function layersPresent(texels: ArrayLike<number>): FieldLayer[] {
+  let walls = false;
+  let trails = false;
+  for (let i = 0; i < texels.length && !(walls && trails); i += 4) {
+    walls ||= texels[i] !== 0 || texels[i + 1] !== 0;
+    trails ||= texels[i + 2] !== 0 || texels[i + 3] !== 0;
+  }
+  return FIELD_LAYERS.filter((layer) => (layer === 'walls' ? walls : trails));
+}
+
 /**
  * How a stroke decides which way its vectors point.
  *

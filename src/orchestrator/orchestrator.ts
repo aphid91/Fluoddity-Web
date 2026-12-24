@@ -114,7 +114,7 @@ import {
   clampResolution,
   isFullFrame,
 } from '../recorder/recordingSettings.ts';
-import { StrafeField } from '../strafeField/strafeField.ts';
+import { type FieldSnapshot, StrafeField } from '../strafeField/strafeField.ts';
 import type { Webcam } from '../webcam/webcam.ts';
 import { NO_CAMERA } from '../particleSystem/uniforms.ts';
 import {
@@ -577,7 +577,7 @@ export class Orchestrator implements CommandBus {
       readonly cohort: number;
       readonly tool: MouseMode;
       readonly paused: boolean;
-      readonly field: GPUTexture;
+      readonly field: FieldSnapshot;
       readonly strokes: readonly Stroke[];
     };
   } | null = null;
@@ -731,7 +731,7 @@ export class Orchestrator implements CommandBus {
     // is only safe while nothing has been recorded against them.
     const strafeField = await StrafeField.create(opts.device, system.canvasSize);
     strafeField.setWrap(loaded.world.boundaryConditions === BC.WRAP);
-    system.setStrafeField(strafeField.view(), strafeField.size);
+    system.setStrafeField(strafeField.view(), strafeField.size, strafeField.painted);
     // Preferences are loaded from `localStorage` before this, so a strength the
     // user set in an earlier session applies from the first frame rather than
     // from whenever they next touch a control.
@@ -1093,12 +1093,15 @@ export class Orchestrator implements CommandBus {
           encoder = this.device.createCommandEncoder({ label: 'frame' });
         }
         this.system.physicsSteps = segment.steps;
-        this.system.runFrame(encoder, this.scriptShove, (enc, step) => {
-          if ((done + step) % schedule.stride !== at) return;
-          this.camera.render(enc, {
-            ...frameState,
-            canvas: this.system.currentCanvasTexture(),
-          });
+        const before = done;
+        this.system.runFrame(encoder, this.scriptShove, {
+          samples: (step) => (before + step) % schedule.stride === at,
+          render: (enc) => {
+            this.camera.render(enc, {
+              ...frameState,
+              canvas: this.system.currentCanvasTexture(),
+            });
+          },
         });
         done += segment.steps;
       });
@@ -1108,15 +1111,17 @@ export class Orchestrator implements CommandBus {
       // render (`orchestrator.py:318-322`).
       this.camera.render(encoder, frameState);
     } else {
-      this.system.runFrame(encoder, shove, (enc, step) => {
-        if (step % schedule.stride !== at) return;
-        this.camera.render(enc, {
-          ...frameState,
-          // Re-pulled PER SAMPLE, not hoisted: the canvas double-buffer swaps
-          // inside advance(), so a view captured before the loop is stale after
-          // the first sub-step (`orchestrator.py:325-327`).
-          canvas: this.system.currentCanvasTexture(),
-        });
+      this.system.runFrame(encoder, shove, {
+        samples: (step) => step % schedule.stride === at,
+        render: (enc) => {
+          this.camera.render(enc, {
+            ...frameState,
+            // Re-pulled PER SAMPLE, not hoisted: the canvas double-buffer swaps
+            // inside advance(), so a view captured before the loop is stale after
+            // the first sub-step (`orchestrator.py:325-327`).
+            canvas: this.system.currentCanvasTexture(),
+          });
+        },
       });
       this.scriptRecorder?.advance(this.system.physicsSteps, shove);
       // CONSUMED HERE, not in the command handler: the flag has to survive from
@@ -3206,7 +3211,7 @@ export class Orchestrator implements CommandBus {
     this.paused = saved.paused;
     this.settledView = null;
     this.strafeField.restore(saved.field);
-    saved.field.destroy();
+    saved.field.texture.destroy();
     this.strokes = saved.strokes;
     if (notice !== '') this.notify(notice);
   }
@@ -3750,7 +3755,11 @@ export class Orchestrator implements CommandBus {
       replacement.canvasSize,
     );
     replacementField.setWrap(this.project.world.boundaryConditions === BC.WRAP);
-    replacement.setStrafeField(replacementField.view(), replacementField.size);
+    replacement.setStrafeField(
+      replacementField.view(),
+      replacementField.size,
+      replacementField.painted,
+    );
     replacement.applyProject(this.project.configs, this.project.world);
     // CARRIED ACROSS, like the project above it. A fresh system starts on
     // `DEFAULT_FIELD_STRENGTHS`, so without this a World Size change would

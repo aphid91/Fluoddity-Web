@@ -94,12 +94,12 @@ fn generate_random_centers(seed: f32) -> array<FourierCenter, 10> {
 // included by two shaders that bind the entity array with DIFFERENT access
 // qualifiers -- entityUpdate.wgsl as `storage, read_write`, entityPick.wgsl as
 // `storage, read` -- so a function here may not name the binding at all.
-// `arrayLength(&entities)` is therefore evaluated at the CALL SITE and handed
+// `entity_capacity()` is therefore evaluated at the CALL SITE and handed
 // in. (Reverting it to name the binding compiles in entityUpdate and fails only
 // in entityPick, i.e. in a browser and not in `npm test`, so shaders.test.ts
 // asserts it.)
 //
-// BOTH CALL SITES PASS arrayLength(&entities), never the host's entityCount
+// BOTH CALL SITES PASS entity_capacity(), never the host's entityCount
 // uniform. The buffer is sized exactly entityCount * 32
 // (particleSystem.ts:200-206) so the two are identical today -- but if that ever
 // stopped being true, the physics and the picker must still divide by the SAME

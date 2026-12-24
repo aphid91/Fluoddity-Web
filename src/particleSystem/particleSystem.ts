@@ -20,8 +20,8 @@
  *
  * The web keeps that effect in TWO passes. The entity update adds each
  * particle's splat to an integer accumulator with atomics as it writes the
- * particle (entityUpdate.wgsl `deposit`), and the canvas pass adds the
- * accumulator after its decay and zeroes it (canvas.wgsl). There is no splat
+ * particle (entityUpdate.wgsl `deposit`), the canvas pass adds the accumulator
+ * after its decay (canvas.wgsl), and a clear empties it. There is no splat
  * pass: a separate graphics pass per sub-step cost a phone GPU about half its
  * frame rate, and made no difference on desktop ones.
  *
@@ -57,12 +57,18 @@ import {
   BC,
   forUpload,
 } from './config.ts';
-import { ENTITY_STRIDE } from './layout.ts';
+import {
+  ENTITY_HALF_STRIDE,
+  ENTITY_STRIDE,
+  entityConfigLane,
+  entityMiscOffset,
+} from './layout.ts';
 // A LEAF import, sanctioned by invariant 3: `fieldSize.ts` holds a format
 // constant and one function of arithmetic, with no state and no GPU resources.
 // It is `strafeField/`'s value module, not its implementation module -- importing
 // `strafeField.ts` here would be the cycle (that class already imports this one).
 import { FIELD_FORMAT } from '../strafeField/fieldSize.ts';
+import type { FieldLayer } from '../strafeField/fieldLayer.ts';
 import { packConfigs } from './pack.ts';
 import {
   DEAD_CONFIG,
@@ -170,6 +176,14 @@ interface CanvasTarget {
   view: GPUTextureView;
 }
 
+/** Who looks at the simulation part-way through a frame. See `runFrame`. */
+export interface SubStepSampler {
+  /** Whether sub-step `step` of this call will be rendered. Asked twice; keep it pure. */
+  samples(step: number): boolean;
+  /** Render the state that sub-step left. */
+  render(encoder: GPUCommandEncoder): void;
+}
+
 export class ParticleSystem {
   private readonly device: GPUDevice;
   readonly canvasSize: readonly [number, number];
@@ -264,8 +278,11 @@ export class ParticleSystem {
    */
   private strafeFieldView: GPUTextureView;
   private strafeFieldSize: readonly [number, number] = [1, 1];
-  /** False while the placeholder is bound; the shader then skips the sample. */
-  private strafeFieldBound = false;
+  /**
+   * The field's own live record of which layers hold paint (`StrafeField.painted`).
+   * Empty while the placeholder is bound. The shader skips the rest.
+   */
+  private strafeFieldPainted: ReadonlySet<FieldLayer> = new Set();
 
   /**
    * How strongly each painted layer acts, pre-multiplied by its base gain.
@@ -387,7 +404,7 @@ export class ParticleSystem {
     // Entity buffer. Contents are written entirely GPU-side by the reset path
     // in entityUpdate.wgsl, so allocation is all that is needed here.
     //
-    // Sized EXACTLY entityCount * 32 so `arrayLength(&entities)` in the shader
+    // Sized EXACTLY entityCount * 32 so `entity_capacity()` in the shader
     // equals entityCount -- the shader's bounds check and every `/ N` cohort
     // division depend on that identity.
     this.entityBuffer = device.createBuffer({
@@ -409,11 +426,12 @@ export class ParticleSystem {
     // The splat accumulator: one (x, y) i32 pair per canvas pixel, which the
     // entity update adds each step's deposits to and the canvas pass drains.
     // Created zeroed, which is the empty accumulator the first step expects;
-    // the canvas pass re-zeroes every pixel it drains. See entityUpdate.wgsl.
+    // `updateCanvas` clears it after every later one. See entityUpdate.wgsl.
     this.splatBuffer = device.createBuffer({
       label: 'splat-accumulator',
       size: this.canvasSize[0] * this.canvasSize[1] * 8,
-      usage: GPUBufferUsage.STORAGE,
+      // COPY_DST is what `clearBuffer` needs.
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
     // The dead-index pool. See `freeList.wgsl` for the allocation protocol and
@@ -489,8 +507,8 @@ export class ParticleSystem {
       ...samplerBase,
     });
 
-    // The fallback until `setStrafeField` binds a real one. The shader's
-    // `strafe_field_active` flag is false meanwhile and the sample is skipped --
+    // The fallback until `setStrafeField` binds a real one. No layer counts as
+    // painted meanwhile and the shader skips the samples --
     // but WebGPU validates a bind group whether or not the shader reads it, so a
     // real texture must still be bound. (GL tolerated an unbound sampler here;
     // this is the one place that difference costs anything.)
@@ -662,11 +680,12 @@ export class ParticleSystem {
           visibility: GPUShaderStage.FRAGMENT,
           buffer: { type: 'uniform', hasDynamicOffset: true },
         },
-        // The splat accumulator, drained (read and zeroed) per fragment.
+        // The splat accumulator. Read-only: see canvas.wgsl on why the clear is
+        // `updateCanvas`'s job and not the fragment's.
         {
           binding: 1,
           visibility: GPUShaderStage.FRAGMENT,
-          buffer: { type: 'storage' },
+          buffer: { type: 'read-only-storage' },
         },
       ],
     });
@@ -775,11 +794,18 @@ export class ParticleSystem {
    * `MAX_FIELD_DIM` bites. It rides in the entity-update uniform so
    * `get_strafe_field` maps world->uv against the texture it is actually
    * sampling (`fieldSize.ts`).
+   *
+   * `painted` is `StrafeField.painted` ITSELF, not a copy: it is read every
+   * frame, and the field keeps it current as the user paints and clears.
    */
-  setStrafeField(view: GPUTextureView, size: readonly [number, number]): void {
+  setStrafeField(
+    view: GPUTextureView,
+    size: readonly [number, number],
+    painted: ReadonlySet<FieldLayer>,
+  ): void {
     this.strafeFieldView = view;
     this.strafeFieldSize = size;
-    this.strafeFieldBound = true;
+    this.strafeFieldPainted = painted;
     this.buildTextureGroups();
   }
 
@@ -1117,10 +1143,9 @@ export class ParticleSystem {
   async migrateEntitiesTo(target: ParticleSystem): Promise<void> {
     if (!this.lifetimes || !target.lifetimes) return;
 
-    const stride = ENTITY_STRIDE;
     const staging = this.device.createBuffer({
       label: 'entity-migration-staging',
-      size: this.entityCount * stride,
+      size: this.entityCount * ENTITY_STRIDE,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
 
@@ -1130,29 +1155,31 @@ export class ParticleSystem {
       this.device.queue.submit([encoder.finish()]);
 
       await staging.mapAsync(GPUMapMode.READ);
-      const source = new Uint8Array(staging.getMappedRange());
-      // `config_index` is misc.y -- float lane 5 of 8. Read as i32, because a
-      // dead particle is one whose index is negative.
-      const asInt = new Int32Array(
-        source.buffer,
-        source.byteOffset,
-        source.byteLength / 4,
-      );
-
-      const kept = new Uint8Array(target.entityCount * stride);
+      const source = new Int32Array(staging.getMappedRange());
+      const kept = new Int32Array((target.entityCount * ENTITY_STRIDE) / 4);
+      // A particle is TWO copies, one per half of the split buffer, and the second
+      // half starts somewhere else in the target: it depends on the capacity.
+      const lanes = ENTITY_HALF_STRIDE / 4;
+      const copyHalf = (from: number, to: number): void =>
+        kept.set(source.subarray(from, from + lanes), to);
       // Everything not written below stays zero, which is NOT dead -- config 0
       // is a real config. The tail is marked dead explicitly after the copy.
       let out = 0;
       for (let i = 0; i < this.entityCount && out < target.entityCount; i++) {
-        if (asInt[i * 8 + 5]! < 0) continue; // dead: skip, do not migrate
-        kept.set(source.subarray(i * stride, (i + 1) * stride), out * stride);
+        if (source[entityConfigLane(i, this.entityCount)]! < 0) continue; // dead: skip
+        copyHalf(i * lanes, out * lanes);
+        copyHalf(
+          entityMiscOffset(i, this.entityCount) / 4,
+          entityMiscOffset(out, target.entityCount) / 4,
+        );
         out++;
       }
       staging.unmap();
 
       // The tail -- every slot past the migrated ones -- must read as dead.
-      const tail = new Int32Array(kept.buffer, kept.byteOffset, kept.byteLength / 4);
-      for (let i = out; i < target.entityCount; i++) tail[i * 8 + 5] = DEAD_CONFIG;
+      for (let i = out; i < target.entityCount; i++) {
+        kept[entityConfigLane(i, target.entityCount)] = DEAD_CONFIG;
+      }
 
       target.device.queue.writeBuffer(target.entityBuffer, 0, kept);
       // The free list holds exactly the slots past the migrated block, with the
@@ -1482,8 +1509,8 @@ export class ParticleSystem {
     // Nothing above the target to abandon, so nothing to confirm.
     if (want >= from) return from;
 
-    const stride = ENTITY_STRIDE;
-    const bytes = (from - want) * stride;
+    const count = from - want;
+    const bytes = count * ENTITY_HALF_STRIDE;
     const staging = this.device.createBuffer({
       label: 'compact-confirm-staging',
       size: bytes,
@@ -1496,22 +1523,25 @@ export class ParticleSystem {
       // ONLY THE ABANDONED RANGE is read, not the whole buffer: at a 3M cap
       // with a sweep that packed to 200k this is 2.8M entities rather than 3M,
       // but on the far more common small-gain sweep it is a fraction of one.
-      encoder.copyBufferToBuffer(this.entityBuffer, want * stride, staging, 0, bytes);
+      // And only its `misc` half, which is where a particle says it is dead.
+      encoder.copyBufferToBuffer(
+        this.entityBuffer,
+        entityMiscOffset(want, this.entityCount),
+        staging,
+        0,
+        bytes,
+      );
       this.device.queue.submit([encoder.finish()]);
 
       await staging.mapAsync(GPUMapMode.READ);
-      const source = new Uint8Array(staging.getMappedRange());
-      const asInt = new Int32Array(
-        source.buffer,
-        source.byteOffset,
-        source.byteLength / 4,
-      );
+      const asInt = new Int32Array(staging.getMappedRange());
       // Scan DOWNWARD and stop at the first live particle: the mark is an upper
       // bound on the highest live index, so the highest straggler is the only
       // one that matters and finding it ends the search.
-      for (let i = from - want - 1; i >= 0; i--) {
-        // `config_index` is misc.y -- float lane 5 of 8. Negative means dead.
-        if (asInt[i * 8 + 5]! >= 0) {
+      for (let i = count - 1; i >= 0; i--) {
+        // Nothing but `misc` here, as if the buffer began at it: capacity 0.
+        // Negative means dead.
+        if (asInt[entityConfigLane(i, 0)]! >= 0) {
           mark = want + i + 1;
           break;
         }
@@ -1592,10 +1622,9 @@ export class ParticleSystem {
       });
     }
 
-    const stride = ENTITY_STRIDE;
     const entityStaging = this.device.createBuffer({
       label: 'pool-audit-entities',
-      size: capacity * stride,
+      size: capacity * ENTITY_STRIDE,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     const poolStaging = this.device.createBuffer({
@@ -1609,7 +1638,7 @@ export class ParticleSystem {
       // submissions could straddle a frame, and a mismatch caused by that would
       // look exactly like the bug being hunted.
       const encoder = this.device.createCommandEncoder({ label: 'pool-audit' });
-      encoder.copyBufferToBuffer(this.entityBuffer, 0, entityStaging, 0, capacity * stride);
+      encoder.copyBufferToBuffer(this.entityBuffer, 0, entityStaging, 0, entityStaging.size);
       encoder.copyBufferToBuffer(this.freeListBuffer, 0, poolStaging, 0, poolStaging.size);
       this.device.queue.submit([encoder.finish()]);
 
@@ -1618,16 +1647,11 @@ export class ParticleSystem {
         poolStaging.mapAsync(GPUMapMode.READ),
       ]);
 
-      const entityBytes = new Uint8Array(entityStaging.getMappedRange());
-      const asInt = new Int32Array(
-        entityBytes.buffer,
-        entityBytes.byteOffset,
-        entityBytes.byteLength / 4,
-      );
+      const asInt = new Int32Array(entityStaging.getMappedRange());
       const liveFlags: boolean[] = new Array(capacity);
       for (let i = 0; i < capacity; i++) {
-        // `config_index` is misc.y -- float lane 5 of 8. Negative means dead.
-        liveFlags[i] = asInt[i * 8 + 5]! >= 0;
+        // Negative means dead.
+        liveFlags[i] = asInt[entityConfigLane(i, capacity)]! >= 0;
       }
       entityStaging.unmap();
 
@@ -1962,20 +1986,21 @@ export class ParticleSystem {
    * `queue.writeBuffer` may not be interleaved with an encoder's passes. Each
    * sub-step then binds its own slice by dynamic offset.
    *
-   * `onSubStep` runs AFTER each `advance()`, and exists for motion blur: a
-   * displayed frame is the average of several renders taken at different points
-   * in the simulation's advance, so the camera must see the simulation
-   * mid-advance rather than only at the end of it (`orchestrator.py:296-300`).
+   * `sampler.render` runs AFTER the `advance()` of each sub-step it asks for, and
+   * exists for motion blur: a displayed frame is the average of several renders
+   * taken at different points in the simulation's advance, so the camera must see
+   * the simulation mid-advance rather than only at the end of it
+   * (`orchestrator.py:296-300`).
    *
    * NOTE what is NOT here: which sub-steps get sampled. That decision --
    * `step % stride === sampleAt` -- stays in the caller, because ParticleSystem
-   * must not learn what motion blur is. It hands over "a sub-step just
-   * finished" and nothing more.
+   * must not learn what motion blur is. It asks which sub-steps will be LOOKED
+   * AT, because the rest need not write out the particles' colours.
    */
   runFrame(
     encoder: GPUCommandEncoder,
     shove: ShoveState | null = null,
-    onSubStep?: (encoder: GPUCommandEncoder, step: number) => void,
+    sampler: SubStepSampler | null = null,
   ): void {
     const steps = Math.max(1, Math.trunc(this.physicsSteps));
     // Before anything is written: `physicsSteps` is live, so the buffers may be
@@ -2003,9 +2028,12 @@ export class ParticleSystem {
             this.strafeFieldSize,
             fc,
             shove,
-            this.strafeFieldBound,
+            this.strafeFieldPainted,
             this.fieldStrengths,
             this.cameraStrengths,
+            // THE LAST ONE ALWAYS: it is what a paused frame, a pick, a stamp and
+            // the next frame's renderer all read.
+            i === steps - 1 || (sampler?.samples(i) ?? false),
           ),
         ),
         i * this.entityUpdateStride,
@@ -2023,7 +2051,7 @@ export class ParticleSystem {
 
     for (let i = 0; i < steps; i++) {
       this.advance(encoder, i);
-      onSubStep?.(encoder, i);
+      if (sampler?.samples(i)) sampler.render(encoder);
     }
     this._frameCount += steps;
 
@@ -2134,6 +2162,11 @@ export class ParticleSystem {
     pass.setBindGroup(1, textures);
     pass.draw(4);
     pass.end();
+
+    // THE DRAIN: this step's deposits are in the canvas, so empty the accumulator
+    // for the next. A command of its own rather than the fragment's last act --
+    // see canvas.wgsl, where that was most of the frame on large worlds.
+    encoder.clearBuffer(this.splatBuffer);
 
     // THE SWAP, and it happens here and nowhere else -- so the texture this pass
     // just wrote, decay plus this step's deposits, is the one the next entity

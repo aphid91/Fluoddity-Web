@@ -30,7 +30,8 @@
 
 #include "common.wgsl"
 
-@group(0) @binding(0) var<storage, read>       entities : array<Entity>;
+@group(0) @binding(0) var<storage, read>       entities : array<vec4f>;
+#include "entityLoad.wgsl"
 // One u32 per workgroup. Sized by `partialCount()` host-side.
 @group(0) @binding(1) var<storage, read_write> partials : array<u32>;
 
@@ -63,7 +64,7 @@ fn main(
     // `workgroupBarrier` is undefined behaviour in WGSL. The last workgroup of
     // a ragged buffer is exactly this case, so it is not a corner.
     var live = 0u;
-    if (index < entity_count() && !e_is_dead(entities[index])) {
+    if (index < entity_count() && !e_is_dead(load_entity(index))) {
         live = 1u;
     }
     tally[local] = live;

@@ -371,8 +371,10 @@ fn world_boundary_conditions(w: WorldData) -> i32 { return bitcast<i32>(w.bounds
 // ---------------------------------------------------------------------------
 // Entity -- one particle. 32 bytes, 16-byte aligned.
 //
-// Lives in EntityBuffer (binding 0). Mirrored by no one: every shader that
-// touches entities includes this file.
+// Lives in EntityBuffer (binding 0), which keeps the two members APART: every
+// pos_vel, then every misc. Shaders go through load_entity and store_entity --
+// see entityLoad.wgsl. Mirrored by no one: every shader that touches entities
+// includes this file.
 // ---------------------------------------------------------------------------
 struct Entity {
     pos_vel: vec4f,  // xy: pos    zw: vel

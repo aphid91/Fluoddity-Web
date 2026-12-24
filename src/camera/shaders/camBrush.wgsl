@@ -62,7 +62,8 @@ struct CamBrushUniforms {
 @group(0) @binding(0) var<uniform> u : CamBrushUniforms;
 // READ-ONLY, in the VERTEX STAGE. A vertex stage cannot write storage at all,
 // so `read` is not a choice here.
-@group(0) @binding(1) var<storage, read> entities : array<Entity>;
+@group(0) @binding(1) var<storage, read> entities : array<vec4f>;
+#include "entityLoad.wgsl"
 
 fn color_mode() -> i32 { return bitcast<i32>(u.flags.x); }
 
@@ -153,7 +154,7 @@ fn to_velocity_frame(offset: vec2f, vel: vec2f) -> vec2f {
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_id : u32,
            @builtin(instance_index) instance_id : u32) -> VsOut {
-    let e = entities[instance_id];
+    let e = load_entity(instance_id);
 
     // DEAD PARTICLES ARE NOT DRAWN, culled in the vertex stage so that at a
     // mostly-empty sand world, where dead particles are nearly the whole draw,

@@ -36,6 +36,7 @@
  * One convention, used everywhere.
  */
 
+import type { FieldLayer } from '../strafeField/fieldLayer.ts';
 import type { WorldConfig } from './config.ts';
 import { packWorldConfig } from './pack.ts';
 import { WORLD_DATA_SIZE } from './layout.ts';
@@ -47,10 +48,10 @@ import { PICK_UNIFORM_SIZE } from './pick.ts';
  *   world      : WorldData  (32)  offset 0
  *   canvas_res : vec4f      (16)  offset 32   xy: canvas   zw: strafe field
  *   shove      : vec4f      (16)  offset 48   xy: center   z: strength  w: size
- *   flags      : vec4f      (16)  offset 64   x: frame_count(i)  y: strafe_active(i)
+ *   flags      : vec4f      (16)  offset 64   x: frame_count(i)  y: painted_layers(i)
  *                                             z: walls_strength  w: trails_strength
  *   camera     : vec4f      (16)  offset 80   x: camera walls  y: camera trails
- *                                             zw: reserved
+ *                                             z: store_misc(i)   w: reserved
  *
  * `canvas_res` is THE `textureDimensions` HOIST. The GLSL calls
  * `textureSize(canvas_texture, 0)` at five sites per invocation
@@ -155,9 +156,10 @@ export function packEntityUpdateUniforms(
   strafeFieldRes: readonly [number, number],
   frameCount: number,
   shove: ShoveState | null,
-  strafeFieldActive: boolean,
+  painted: ReadonlySet<FieldLayer>,
   strengths: FieldStrengths,
   camera: CameraStrengths = NO_CAMERA,
+  storeMisc = true,
 ): ArrayBuffer {
   const { buffer, f32, i32 } = withWorld(world, ENTITY_UPDATE_UNIFORM_SIZE);
 
@@ -173,7 +175,7 @@ export function packEntityUpdateUniforms(
   f32[AFTER_WORLD + 6] = shove === null ? 0.0 : shove.strength;
   f32[AFTER_WORLD + 7] = shove === null ? 0.0 : shove.size;
 
-  // flags: x frame_count(i), y strafe_field_active(i),
+  // flags: x frame_count(i), y painted_layers(i) -- bit 0 walls, bit 1 trails,
   //        z walls_strength, w trails_strength
   //
   // The strengths are FLOATS in the last two lanes -- the two that were reserved.
@@ -182,13 +184,18 @@ export function packEntityUpdateUniforms(
   // lane 10 as an int are the same four bytes. Writing one after the other into
   // DIFFERENT lanes is what keeps that safe.
   i32[AFTER_WORLD + 8] = frameCount;
-  i32[AFTER_WORLD + 9] = strafeFieldActive ? 1 : 0;
+  // A layer at zero strength counts as unpainted: either way it adds nothing, and
+  // the shader need not fetch it to find that out.
+  i32[AFTER_WORLD + 9] =
+    (painted.has('walls') && strengths.walls !== 0 ? 1 : 0) |
+    (painted.has('trails') && strengths.trails !== 0 ? 2 : 0);
   f32[AFTER_WORLD + 10] = strengths.walls;
   f32[AFTER_WORLD + 11] = strengths.trails;
 
-  // camera: x walls, y trails, zw reserved (left zero)
+  // camera: x walls, y trails, z store_misc(i), w reserved (left zero)
   f32[AFTER_WORLD + 12] = camera.walls;
   f32[AFTER_WORLD + 13] = camera.trails;
+  i32[AFTER_WORLD + 14] = storeMisc ? 1 : 0;
 
   return buffer;
 }

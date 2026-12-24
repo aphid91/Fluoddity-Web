@@ -14,7 +14,8 @@
 @group(0) @binding(1) var light_texture : texture_2d<f32>;
 @group(0) @binding(2) var matter_texture : texture_2d<f32>;
 @group(0) @binding(3) var light_sampler : sampler;
-@group(0) @binding(4) var<storage, read> entities : array<Entity>;
+@group(0) @binding(4) var<storage, read> entities : array<vec4f>;
+#include "entityLoad.wgsl"
 @group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
 
@@ -36,7 +37,7 @@ struct SpriteOut {
 @vertex
 fn vs_sprite(@builtin(vertex_index) vertex_id: u32,
              @builtin(instance_index) instance_id: u32) -> SpriteOut {
-    let e = entities[instance_id];
+    let e = load_entity(instance_id);
     var out : SpriteOut;
     // An empty clip volume: see camBrush.wgsl on culling the dead here.
     if (e_is_dead(e)) { return out; }

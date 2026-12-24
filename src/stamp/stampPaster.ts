@@ -43,6 +43,7 @@
 import { compileModule } from '../gpu/shaderModule.ts';
 import type { ParticleSystem } from '../particleSystem/particleSystem.ts';
 import type { StrafeField } from '../strafeField/strafeField.ts';
+import { type FieldLayer, layersPresent } from '../strafeField/fieldLayer.ts';
 import { ENTITY_STRIDE } from '../particleSystem/layout.ts';
 import { type StampBox, boxIsEmpty, pixelRectFor } from './stampBox.ts';
 import type { VramLayer } from './stampCopier.ts';
@@ -321,7 +322,31 @@ export class StampPaster {
    */
   clearTextures(box: StampBox): void {
     this.zeroRegion(box, this.system.currentCanvasTextureObject(), this.system.canvasSize);
+    this.zeroField(box);
+  }
+
+  private zeroField(box: StampBox): void {
     this.zeroRegion(box, this.field.textureObject(), this.field.size);
+    this.field.noteWritten([], this.coversField(pixelRectFor(box, this.field.size)));
+  }
+
+  private pasteField(layer: StampLayer, dstBox: StampBox): void {
+    this.pasteLayer(layer, dstBox, this.field.textureObject(), this.field.size);
+    this.field.noteWritten(layersPresent(layer.data), false);
+  }
+
+  private copyFieldBack(
+    encoder: GPUCommandEncoder,
+    copier: { capturedField: VramLayer | null; capturedPainted: ReadonlySet<FieldLayer> },
+  ): void {
+    const layer = copier.capturedField;
+    if (layer === null) return;
+    this.copyLayerBack(encoder, layer, this.field.textureObject());
+    this.field.noteWritten(copier.capturedPainted, this.coversField(layer.rect));
+  }
+
+  private coversField(rect: { readonly width: number; readonly height: number }): boolean {
+    return rect.width === this.field.size[0] && rect.height === this.field.size[1];
   }
 
   /**
@@ -424,7 +449,7 @@ export class StampPaster {
       this.system.currentCanvasTextureObject(),
       this.system.canvasSize,
     );
-    this.pasteLayer(stamp.field, dstBox, this.field.textureObject(), this.field.size);
+    this.pasteField(stamp.field, dstBox);
   }
 
   private pasteLayer(
@@ -562,6 +587,7 @@ export class StampPaster {
       capturedBlock: GPUBuffer;
       capturedCanvas: VramLayer | null;
       capturedField: VramLayer | null;
+      capturedPainted: ReadonlySet<FieldLayer>;
     },
     box: StampBox,
   ): boolean {
@@ -574,7 +600,7 @@ export class StampPaster {
     // pass in this encoder samples the canvas or the field -- but doing them
     // together keeps the scene's two halves visibly adjacent here.
     this.copyLayerBack(encoder, copier.capturedCanvas, this.system.currentCanvasTextureObject());
-    this.copyLayerBack(encoder, copier.capturedField, this.field.textureObject());
+    this.copyFieldBack(encoder, copier);
 
     // AFTER the clear and as its own pass: the clear only gives slots and this
     // only takes them, and within one pass the head may move only one way.
@@ -591,10 +617,10 @@ export class StampPaster {
    */
   restoreFieldFromVram(
     encoder: GPUCommandEncoder,
-    copier: { capturedField: VramLayer | null },
+    copier: { capturedField: VramLayer | null; capturedPainted: ReadonlySet<FieldLayer> },
   ): boolean {
     if (!this.ready || copier.capturedField === null) return false;
-    this.copyLayerBack(encoder, copier.capturedField, this.field.textureObject());
+    this.copyFieldBack(encoder, copier);
     return true;
   }
 
@@ -605,8 +631,8 @@ export class StampPaster {
    */
   restoreField(stamp: StampData, clearBox: StampBox, dstBox: StampBox): boolean {
     if (!this.ready) return false;
-    this.zeroRegion(clearBox, this.field.textureObject(), this.field.size);
-    this.pasteLayer(stamp.field, dstBox, this.field.textureObject(), this.field.size);
+    this.zeroField(clearBox);
+    this.pasteField(stamp.field, dstBox);
     return true;
   }
 
