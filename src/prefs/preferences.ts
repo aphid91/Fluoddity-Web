@@ -168,6 +168,14 @@ export interface Preferences {
   readonly lightShadows: number;
   /** How much of what they do not give back they stop: 0 is clear, 1 ordinary. */
   readonly lightAbsorption: number;
+  /**
+   * Coloured Absorption: how much sooner particles and haze stop the colours they
+   * stop most. Zero is off, and free; on, there is no Hue Drag. And the colours that
+   * get through each best, white being all alike.
+   */
+  readonly lightFilter: number;
+  readonly lightFilterColor: number;
+  readonly lightHazeColor: number;
   /** How far lit air shows only where there are particles. */
   readonly lightSmoke: number;
   /** How much of the last frame's lamps and shadows linger into this one. */
@@ -529,6 +537,9 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightHaze: 0.3,
   lightShadows: 0.5,
   lightAbsorption: 1,
+  lightFilter: 0,
+  lightFilterColor: 0xff8040,
+  lightHazeColor: 0xffffff,
   lightSmoke: 0,
   lightAfterglow: 0.6,
   lightQuality: 0,
@@ -644,6 +655,9 @@ export const PREFERENCE_KINDS = {
   lightHaze: 'float',
   lightShadows: 'float',
   lightAbsorption: 'float',
+  lightFilter: 'float',
+  lightFilterColor: 'int',
+  lightHazeColor: 'int',
   lightSmoke: 'float',
   lightAfterglow: 'float',
   lightQuality: 'int',

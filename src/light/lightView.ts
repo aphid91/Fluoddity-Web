@@ -14,7 +14,7 @@
  * reports "not yet"; the Camera draws particles until it reports otherwise.
  *
  * The same goes for the parts that are off until someone turns them on: the static
- * lights (`edgeLights.ts`) and Bounce Light. Each is compiled when first wanted,
+ * lights (`edgeLights.ts`), Bounce Light and Coloured Absorption. Each is compiled when first wanted,
  * the picture doing without until then, and while off none of its
  * passes run.
  *
@@ -37,6 +37,7 @@ import {
   LIGHT_UNIFORM_SIZE,
   type LightSettings,
   packLightUniforms,
+  staticLights,
 } from './lightUniforms.ts';
 
 import gridSource from './shaders/lightGrid.wgsl';
@@ -77,6 +78,15 @@ interface Pipelines {
 
 interface LitPipelines {
   readonly solver: SolverPipelines;
+  readonly finish: GPUComputePipeline;
+}
+/**
+ * For Coloured Absorption: the same shaders with `COLORED` set, in place of the
+ * plain ones. Bind groups are not shared, as each pipeline has its own layout.
+ */
+interface ColoredPipelines {
+  readonly solver: SolverPipelines;
+  readonly resolve: GPUComputePipeline;
   readonly finish: GPUComputePipeline;
 }
 interface BouncePipelines {
@@ -123,6 +133,8 @@ interface Sized {
   /** Null until a static light has been on, and Bounce Light. */
   finishLit: GPUBindGroup | null;
   bodies: GPUBuffer | null;
+  /** Null until Coloured Absorption has been on. */
+  finishColored: GPUBindGroup | null;
 }
 
 /** The groups that read the canvas, of which there are two: `Camera.canvasGroups`. */
@@ -131,6 +143,7 @@ interface CanvasGroups {
   readonly splat: GPUBindGroup;
   readonly resolve: GPUBindGroup;
   readonly sprites: GPUBindGroup;
+  resolveColored: GPUBindGroup | null;
 }
 
 /** What those groups were built from. A world rebuild replaces both. */
@@ -139,7 +152,12 @@ interface Bound {
   readonly entities: GPUBuffer;
   readonly field: GPUTextureView;
   readonly groups: WeakMap<GPUTextureView, CanvasGroups>;
-  bounce: { readonly colors: GPUBindGroup; readonly bounce: GPUBindGroup } | null;
+  bounce: BounceGroups | null;
+  bounceColored: BounceGroups | null;
+}
+interface BounceGroups {
+  readonly colors: GPUBindGroup;
+  readonly bounce: GPUBindGroup;
 }
 
 /** `STATS_WORDS` in lightCommon.wgsl, in bytes. */
@@ -187,8 +205,15 @@ export class LightView {
   /** Whether this frame has static lights, and Bounce Light. */
   private lit: LitPipelines | null = null;
   private bouncing: BouncePipelines | null = null;
+  /** Coloured Absorption, likewise: null when off, or not ready. */
+  private colored: ColoredPipelines | null = null;
   private readonly lazyLit = new Lazy('Static light', () => this.loadLit());
-  private readonly lazyBounce = new Lazy('Bounce Light', () => this.loadBounce());
+  private readonly lazyBounce = new Lazy('Bounce Light', () => this.loadBounce(false));
+  private readonly lazyColored = new Lazy('Coloured Absorption', () => this.loadColored());
+  private readonly lazyColoredLit = new Lazy('Static light, coloured', () =>
+    createSolverPipelines(this.device, this.pipelines!.solve, true, true));
+  private readonly lazyColoredBounce = new Lazy('Bounce Light, coloured', () =>
+    this.loadBounce(true));
   private destroyed = false;
 
   constructor(device: GPUDevice) {
@@ -255,9 +280,17 @@ export class LightView {
       this.barOrbited = (this.barOrbited + (barOrbit * FRAME_SECONDS) / 60) % 1;
       this.sunOrbited = (this.sunOrbited + (sunOrbit * FRAME_SECONDS) / 60) % 1;
     }
-    this.prepareLit(sized, light.settings);
-    sized.solver.setFrame(light.wraps && this.lit === null);
-    this.bouncing = light.settings.bounce > 0 ? this.lazyBounce.get() : null;
+    const colored = light.settings.filter > 0 ? this.lazyColored.get() : null;
+    if ((colored === null) !== (this.colored === null)) {
+      // The scene holds light in another form, which would be misread as the past.
+      this.forgetting = true;
+    }
+    this.colored = colored;
+    const outside = this.prepareLit(sized, light.settings);
+    const { bar, sun } = staticLights(light.settings);
+    sized.solver.setFrame(light.wraps && !outside, bar, sun);
+    const lazyBounce = colored === null ? this.lazyBounce : this.lazyColoredBounce;
+    this.bouncing = light.settings.bounce > 0 ? lazyBounce.get() : null;
 
     this.device.queue.writeBuffer(
       this.uniforms,
@@ -278,12 +311,15 @@ export class LightView {
     return true;
   }
 
-  /** Whether there are static lights, which the solver has to know. */
-  private prepareLit(sized: Sized, s: LightSettings): void {
-    this.lit = s.bar > 0 || s.sun > 0 ? this.lazyLit.get() : null;
+  /** Tell the solver which kernels to use. Returns whether there are static lights. */
+  private prepareLit(sized: Sized, s: LightSettings): boolean {
+    const wanted = s.bar > 0 || s.sun > 0;
+    const { colored } = this;
+    this.lit = wanted && colored === null ? this.lazyLit.get() : null;
+    const lit = wanted ? (colored === null ? this.lit?.solver : this.lazyColoredLit.get()) : null;
     sized.solver.usePipelines(
-      this.lit?.solver ?? this.pipelines!.solver,
-      this.lit === null
+      lit ?? colored?.solver ?? this.pipelines!.solver,
+      !lit
         ? null
         : {
             barTurn: s.barAngle / 360 + this.barOrbited,
@@ -292,7 +328,7 @@ export class LightView {
             sunSpread: (s.sunSoftness * Math.PI) / 180,
           },
     );
-    if (this.lit === null) return;
+    if (this.lit === null) return !!lit;
     sized.finishLit ??= this.group('light-finish-lit', this.lit.finish, {
       0: { buffer: this.uniforms },
       8: { buffer: sized.solver.result },
@@ -300,6 +336,7 @@ export class LightView {
       15: { buffer: sized.memory },
       17: { buffer: sized.solver.outsideResult },
     });
+    return true;
   }
 
   /** Draw one sample. Only after a `prepare` that returned true. */
@@ -314,7 +351,7 @@ export class LightView {
       this.forgetting = false;
     }
     if (!this.solved || frame.light.perSample) {
-      this.solve(encoder, pipelines, bound, groups, frame.entityCount);
+      this.solve(encoder, pipelines, bound, groups, frame.canvas, frame.entityCount);
       this.solved = true;
     }
 
@@ -361,10 +398,11 @@ export class LightView {
     pipelines: Pipelines,
     bound: Bound,
     groups: CanvasGroups,
+    canvas: GPUTextureView,
     entityCount: number,
   ): void {
     const { sized } = bound;
-    const { lit, bouncing } = this;
+    const { lit, bouncing, colored } = this;
     const bounce = bouncing === null ? null : this.bounceGroups(bouncing, bound);
     const { width, height } = sized.solver.grid;
     const across = Math.ceil(width / PIXEL_WORKGROUP);
@@ -388,8 +426,13 @@ export class LightView {
       inject.setBindGroup(0, bounce.colors);
       inject.dispatchWorkgroups(Math.ceil(entityCount / SPLAT_WORKGROUP));
     }
-    inject.setPipeline(pipelines.resolve);
-    inject.setBindGroup(0, groups.resolve);
+    inject.setPipeline(colored?.resolve ?? pipelines.resolve);
+    inject.setBindGroup(
+      0,
+      colored === null
+        ? groups.resolve
+        : (groups.resolveColored ??= this.resolveGroup(colored.resolve, bound, canvas)),
+    );
     inject.dispatchWorkgroups(across, down);
     if (bouncing !== null && bounce !== null) {
       inject.setPipeline(bouncing.bounce);
@@ -404,8 +447,14 @@ export class LightView {
       label: 'light-finish',
       timestampWrites: timestampWrites('light-finish'),
     });
-    finish.setPipeline(lit?.finish ?? pipelines.finish);
-    finish.setBindGroup(0, lit === null ? sized.finish : sized.finishLit!);
+    if (colored !== null) {
+      sized.finishColored ??= this.finishGroup(colored.finish, sized);
+      finish.setPipeline(colored.finish);
+      finish.setBindGroup(0, sized.finishColored);
+    } else {
+      finish.setPipeline(lit?.finish ?? pipelines.finish);
+      finish.setBindGroup(0, lit === null ? sized.finish : sized.finishLit!);
+    }
     finish.dispatchWorkgroups(across, down);
     finish.end();
   }
@@ -462,15 +511,19 @@ export class LightView {
     }
   }
 
-  private gridPipeline(module: GPUShaderModule, entryPoint: string): Promise<GPUComputePipeline> {
+  private gridPipeline(
+    module: GPUShaderModule,
+    entryPoint: string,
+    colored = false,
+  ): Promise<GPUComputePipeline> {
     return this.device.createComputePipelineAsync({
       label: `light-${entryPoint}`,
       layout: 'auto',
-      compute: { module, entryPoint },
+      compute: { module, entryPoint, constants: { COLORED: colored ? 1 : 0 } },
     });
   }
 
-  /** These two are only asked for once `pipelines` is there. */
+  /** These are only asked for once `pipelines` is there. */
   private async loadLit(): Promise<LitPipelines> {
     const { grid, solve } = this.pipelines!;
     const [solver, finish] = await Promise.all([
@@ -480,13 +533,23 @@ export class LightView {
     return { solver, finish };
   }
 
-  private async loadBounce(): Promise<BouncePipelines> {
+  private async loadBounce(colored: boolean): Promise<BouncePipelines> {
     const { grid } = this.pipelines!;
     const [colors, bounce] = await Promise.all([
-      this.gridPipeline(grid, 'colors'),
-      this.gridPipeline(grid, 'bounce'),
+      this.gridPipeline(grid, 'colors', colored),
+      this.gridPipeline(grid, 'bounce', colored),
     ]);
     return { colors, bounce };
+  }
+
+  private async loadColored(): Promise<ColoredPipelines> {
+    const { grid, solve } = this.pipelines!;
+    const [solver, resolve, finish] = await Promise.all([
+      createSolverPipelines(this.device, solve, false, true),
+      this.gridPipeline(grid, 'resolve', true),
+      this.gridPipeline(grid, 'finish', true),
+    ]);
+    return { solver, resolve, finish };
   }
 
   /**
@@ -552,6 +615,7 @@ export class LightView {
     const textures = [texture('light'), texture('light-matter')] as const;
     const views = [textures[0].createView(), textures[1].createView()] as const;
 
+    const sized = { solver, memory, views };
     this.sized = {
       key,
       solver,
@@ -559,12 +623,7 @@ export class LightView {
       memory,
       textures,
       views,
-      finish: this.group('light-finish', pipelines.finish, {
-        0: { buffer: this.uniforms },
-        8: { buffer: solver.result },
-        9: views[0],
-        15: { buffer: memory },
-      }),
+      finish: this.finishGroup(pipelines.finish, sized),
       air: this.group('light-air', pipelines.air, {
         0: { buffer: this.uniforms },
         1: views[0],
@@ -573,20 +632,52 @@ export class LightView {
       }),
       finishLit: null,
       bodies: null,
+      finishColored: null,
     };
     return this.sized;
+  }
+
+  private finishGroup(
+    pipeline: GPUComputePipeline,
+    { solver, views, memory }: Pick<Sized, 'solver' | 'views' | 'memory'>,
+  ): GPUBindGroup {
+    return this.group('light-finish', pipeline, {
+      0: { buffer: this.uniforms },
+      8: { buffer: solver.result },
+      9: views[0],
+      15: { buffer: memory },
+    });
+  }
+
+  private resolveGroup(
+    pipeline: GPUComputePipeline,
+    { sized, field }: Bound,
+    canvas: GPUTextureView,
+  ): GPUBindGroup {
+    return this.group('light-resolve', pipeline, {
+      0: { buffer: this.uniforms },
+      2: { buffer: sized.deposits },
+      3: { buffer: this.stats },
+      4: { buffer: sized.solver.scene },
+      5: { buffer: sized.solver.vectors },
+      6: canvas,
+      7: this.sampler,
+      10: sized.views[1],
+      11: field,
+      15: { buffer: sized.memory },
+    });
   }
 
   private bind(sized: Sized, entities: GPUBuffer, field: GPUTextureView): void {
     const { bound } = this;
     if (bound?.entities === entities && bound.sized === sized && bound.field === field) return;
-    this.bound = { sized, entities, field, groups: new WeakMap(), bounce: null };
+    this.bound = { sized, entities, field, groups: new WeakMap(), bounce: null, bounceColored: null };
   }
 
   private bounceGroups(
     pipelines: BouncePipelines,
     bound: Bound,
-  ): NonNullable<Bound['bounce']> {
+  ): BounceGroups {
     const { sized } = bound;
     const { width, height } = sized.solver.grid;
     sized.bodies ??= this.device.createBuffer({
@@ -595,7 +686,8 @@ export class LightView {
       usage: GPUBufferUsage.STORAGE,
     });
     const bodies = { buffer: sized.bodies };
-    bound.bounce ??= {
+    const which = this.colored === null ? 'bounce' : 'bounceColored';
+    return (bound[which] ??= {
       colors: this.group('light-colors', pipelines.colors, {
         0: { buffer: this.uniforms },
         1: { buffer: bound.entities },
@@ -610,8 +702,7 @@ export class LightView {
         12: sized.views[0],
         16: bodies,
       }),
-    };
-    return bound.bounce;
+    });
   }
 
   private canvasGroups(
@@ -621,7 +712,7 @@ export class LightView {
   ): CanvasGroups {
     const known = bound.groups.get(canvas);
     if (known !== undefined) return known;
-    const { sized, entities, field } = bound;
+    const { sized, entities } = bound;
     const uniforms = { buffer: this.uniforms };
     const stats = { buffer: this.stats };
     const ranks = { buffer: this.ranks };
@@ -641,18 +732,8 @@ export class LightView {
         2: { buffer: sized.deposits },
         14: ranks,
       }),
-      resolve: this.group('light-resolve', pipelines.resolve, {
-        0: uniforms,
-        2: { buffer: sized.deposits },
-        3: stats,
-        4: { buffer: sized.solver.scene },
-        5: { buffer: sized.solver.vectors },
-        6: canvas,
-        7: this.sampler,
-        10: sized.views[1],
-        11: field,
-        15: { buffer: sized.memory },
-      }),
+      resolve: this.resolveGroup(pipelines.resolve, bound, canvas),
+      resolveColored: null,
       sprites: this.group('light-sprites', pipelines.sprites, {
         0: uniforms,
         1: sized.views[0],

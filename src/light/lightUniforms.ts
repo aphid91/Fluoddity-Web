@@ -53,6 +53,11 @@ export interface LightSettings {
   readonly shadows: number;
   /** How much of the light that is not given back they stop, 1 being ordinary. */
   readonly absorption: number;
+  /** Coloured Absorption: how much sooner it stops the colours it stops most. 0 is off. */
+  readonly filter: number;
+  /** The colour that gets through particles best, and through haze. 0xRRGGBB. */
+  readonly filterColor: number;
+  readonly hazeColor: number;
   /** 0..1: how far lit air shows only where there are particles. */
   readonly smoke: number;
   /** 0..1: how much of the last frame's lamps and shadows linger. */
@@ -124,6 +129,9 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     haze: prefs.lightHaze,
     shadows: prefs.lightShadows,
     absorption: prefs.lightAbsorption,
+    filter: prefs.lightFilter,
+    filterColor: prefs.lightFilterColor,
+    hazeColor: prefs.lightHazeColor,
     smoke: prefs.lightSmoke,
     afterglow: prefs.lightAfterglow,
     quality: prefs.lightQuality,
@@ -161,7 +169,7 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 848 bytes. What the lanes are is in lightCommon.wgsl.
+ * `LightUniforms` -- 880 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
@@ -177,8 +185,11 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
  *   bar        : vec4f      offset 176
  *   sun        : vec4f      offset 192
  *   swatches   : vec4f[40]  offset 208
+ *   haze_rgb   : vec4f      offset 848
+ *   stop_rgb   : vec4f      offset 864
  */
-export const LIGHT_UNIFORM_SIZE = 208 + CAM_BRUSH_SWATCH_COUNT * 16;
+const COLORED_OFFSET = 208 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = COLORED_OFFSET + 32;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -203,6 +214,34 @@ const FULL_SHADOW = 0.3;
  */
 export function particleExtinction(absorption: number, bounce: number): number {
   return bounce + (1 - bounce) * absorption;
+}
+
+/**
+ * How many times ordinary each channel is absorbed, by something this colour gets
+ * through best. Never under 1: the brightest channel is stopped as if there were no
+ * colour, so white and grey change nothing, and no channel is stopped by less than
+ * is given back.
+ */
+export function absorptionOf(color: number, strength: number): readonly [number, number, number] {
+  const rgb = rgbOf(color);
+  const most = Math.max(...rgb);
+  const [r, g, b] = rgb.map((v) => 1 + strength * (most === 0 ? 0 : 1 - v / most));
+  return [r!, g!, b!];
+}
+
+/** The static lights, in colour and in brightness. */
+export function staticLights(settings: LightSettings): {
+  readonly bar: readonly [number, number, number];
+  readonly sun: readonly [number, number, number];
+} {
+  const lit = (color: number, by: number): readonly [number, number, number] => {
+    const [r, g, b] = rgbOf(color);
+    return [r * by, g * by, b * by];
+  };
+  return {
+    bar: lit(settings.barColor, FULL_BAR * settings.bar),
+    sun: lit(settings.sunColor, settings.sun),
+  };
 }
 
 /** Extinction of a solid wall, per world unit: even a thin stroke is opaque. */
@@ -329,10 +368,20 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     ],
     40,
   );
-  f32.set(rgbOf(settings.barColor).map((v) => v * FULL_BAR * settings.bar), 44);
-  f32.set(rgbOf(settings.sunColor).map((v) => v * settings.sun), 48);
+  const { bar, sun } = staticLights(settings);
+  f32.set(bar, 44);
+  f32.set(sun, 48);
   f32[47] = particleExtinction(settings.absorption, settings.bounce);
   f32[51] = settings.smoke;
   writeSwatches(f32, 52, inputs.swatches);
+  const { absorption, bounce, filter } = settings;
+  f32.set(
+    absorptionOf(settings.hazeColor, filter).map((v) => v * hazeDensity(settings.haze)),
+    COLORED_OFFSET / 4,
+  );
+  f32.set(
+    absorptionOf(settings.filterColor, filter).map((v) => particleExtinction(v * absorption, bounce)),
+    COLORED_OFFSET / 4 + 4,
+  );
   return buffer;
 }

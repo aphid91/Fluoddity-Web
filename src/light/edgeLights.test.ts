@@ -32,10 +32,11 @@ function parts(changes: Partial<EdgeLights>, axis: 0 | 1 = 0) {
 }
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
 
-test('every static light, and Bounce Light, is off by default', () => {
+test('every part of Light view that costs something extra is off by default', () => {
   assert.equal(DEFAULT_PREFERENCES.lightBar, 0);
   assert.equal(DEFAULT_PREFERENCES.lightSun, 0);
   assert.equal(DEFAULT_PREFERENCES.lightBounce, 0);
+  assert.equal(DEFAULT_PREFERENCES.lightFilter, 0);
 });
 
 test('the Bar goes round the rim anticlockwise from the right', () => {

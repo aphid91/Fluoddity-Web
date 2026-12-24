@@ -52,6 +52,9 @@ struct LightUniforms {
     bar        : vec4f,
     sun        : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
+    // Only read when COLORED. rgb: what `medium.x` and `bar.w` are for each channel
+    haze_rgb   : vec4f,
+    stop_rgb   : vec4f,
 }
 
 fn hsv2rgb(c: vec3f) -> vec3f {

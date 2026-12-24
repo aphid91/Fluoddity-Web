@@ -1317,8 +1317,49 @@ export const SETTINGS: readonly Setting[] = [
     help:
       '(Light View) Light changes hue as it crosses the trails: one way travelling ' +
       'with the flow, the other way against it. Zero leaves its color alone, and ' +
-      'far from zero it breaks into rainbows.',
+      'far from zero it breaks into rainbows. Not available with Colored Absorption.',
     group: 'Light Color',
+    requires: ['lightFilter', 0],
+  }),
+  setting({
+    field: 'lightFilter',
+    label: 'Colored Absorption',
+    tier: BASIC,
+    source: PREFS,
+    kind: GATED,
+    hi: 10.0,
+    gateOn: 4.0,
+    help:
+      '(Light View) Particles and haze let some colors through better than others, ' +
+      'so light changes color as it crosses them. Higher makes the difference ' +
+      'stronger. Replaces Hue Drag, and costs nothing while off.',
+    group: 'Light Color',
+  }),
+  setting({
+    field: 'lightFilterColor',
+    label: 'Particles Pass',
+    tier: BASIC,
+    source: PREFS,
+    kind: COLOR,
+    hi: 0xffffff,
+    help:
+      '(Light View) The color that gets through crowds of particles best. White ' +
+      'lets all colors through alike.',
+    group: 'Light Color',
+    revealsOn: 'lightFilter',
+  }),
+  setting({
+    field: 'lightHazeColor',
+    label: 'Haze Passes',
+    tier: BASIC,
+    source: PREFS,
+    kind: COLOR,
+    hi: 0xffffff,
+    help:
+      '(Light View) The color that travels furthest through the air. White lets all ' +
+      'colors through alike.',
+    group: 'Light Color',
+    revealsOn: 'lightFilter',
   }),
   setting({
     field: 'lightHueShift',

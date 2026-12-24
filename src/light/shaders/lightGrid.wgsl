@@ -48,6 +48,16 @@
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
 @group(0) @binding(17) var<storage, read> outside_result : array<vec2f>;
 
+/// Coloured Absorption: the solve is in RGB, and `vectors.xy` is the extinction of
+/// green and blue rather than Hue Drag. See lightSolve.wgsl.
+override COLORED : bool = false;
+
+/// How bright a source or an amount of light is, in whichever form it is.
+fn brightness(c: vec3f) -> f32 {
+    if (COLORED) { return dot(c, vec3f(1.0 / 3.0)); }
+    return c.x;
+}
+
 const DEPOSITS : i32 = 6;
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
 // before it wraps.
@@ -216,9 +226,20 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // does not. Eased over many, it is Afterglow. A scene with no extinction, not
     // even haze, is one with no past: new, or cleared because the world was reset.
     let taken = select(u.finish.x, 1.0, scene[i].w == 0.0);
-    let before = vec4f(scene[i].xyz * scene[i].w, scene[i].w);
-    let eased = mix(before, now, taken);
-    scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
+    var before = vec4f(scene[i].xyz * scene[i].w, scene[i].w);
+    var eased : vec4f;
+    var stops = vec2f(0.0);   // extinction of green and blue
+    if (COLORED) {
+        let past = vec3f(scene[i].w, vectors[i].xy);
+        let stopped = mix(past, u.haze_rgb.rgb + sum.w * shadow * u.stop_rgb.rgb + wall, taken);
+        before = vec4f(scene[i].xyz * past, 0.0);
+        eased = vec4f(mix(before.xyz, max(yc_to_rgb(now.xyz), vec3f(0.0)), taken), stopped.x);
+        stops = stopped.yz;
+        scene[i] = vec4f(eased.xyz / max(stopped, vec3f(1e-9)), stopped.x);
+    } else {
+        eased = mix(before, now, taken);
+        scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
+    }
     let density = mix(memory[i].y, sum.w * shadow, taken);
     memory[i].y = density;
 
@@ -231,7 +252,8 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
         let headings = vec2f(f32(atomicExchange(&deposits[at + 4], 0)),
                              f32(atomicExchange(&deposits[at + 5], 0))) / DEPOSIT_SCALE;
         let last = vectors[i].zw * length(vectors[i].zw) / (full * abs(full));
-        let heading = mix(last * before.x, u.light.x * headings * shadow, taken) / max(eased.x, 1e-9);
+        let heading = mix(last * brightness(before.xyz), u.light.x * headings * shadow, taken)
+            / max(brightness(eased.xyz), 1e-9);
         // Its length is how far they agree. In most crowds that is about a third,
         // which would leave hardly a beam: the root makes more of it.
         let agreement = min(length(heading), 1.0);
@@ -247,10 +269,11 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // Trail strength differs tenfold between presets, so Hue Drag is measured in
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
-    vectors[i] = vec4f(u.look.xy * flow / average, facing);
+    vectors[i] = vec4f(select(u.look.xy * flow / average, stops, COLORED), facing);
     // Crowding is what the extinction would be at full Absorption, so that who glows
     // does not depend on how clear the particles are.
-    let crowding = scene[i].w + (1.0 - u.bar.w) * density;
+    var crowding = scene[i].w + (1.0 - u.bar.w) * density;
+    if (COLORED) { crowding = u.medium.x + density + wall; }
     textureStore(matter_out, vec2i(gid.xy), vec4f(crowding, density, 0.0, 0.0));
 }
 
@@ -299,13 +322,15 @@ fn bounce(@builtin(global_invocation_id) gid: vec3u) {
     let light = textureLoad(light_texture, vec2i(gid.xy), 0).rgb;
     // Taken up as slowly as the rest of the scene is, which it is eased along with
     // from here on. `resolve` has already divided by the extinction.
-    let given = rgb_to_yc(MAX_ALBEDO * u.finish.y * u.finish.x * matter * light)
-        / max(scene[i].w, 1e-9);
-    let before = scene[i].x;
+    let back = MAX_ALBEDO * u.finish.y * u.finish.x * matter * light;
+    var given : vec3f;
+    if (COLORED) { given = back / max(vec3f(scene[i].w, vectors[i].xy), vec3f(1e-9)); }
+    else { given = rgb_to_yc(back) / max(scene[i].w, 1e-9); }
+    let before = brightness(scene[i].xyz);
     scene[i] += vec4f(given, 0.0);
     // Only lamps face a way, so the more of this there is the less the pixel does.
     // The root is `resolve`'s, which undoes it next time.
-    vectors[i] = vec4f(vectors[i].xy, vectors[i].zw * sqrt(before / max(scene[i].x, 1e-9)));
+    vectors[i] = vec4f(vectors[i].xy, vectors[i].zw * sqrt(before / max(brightness(scene[i].xyz), 1e-9)));
 }
 
 /// `fixed` is what the static lights bring, in rgb, and how bright that is.
@@ -317,8 +342,10 @@ fn finish_pixel(pixel: vec2i, i: i32, fixed: vec4f) {
     // they are in. Over a second or so, because that is a loop: with no delay in
     // it, everyone would answer everyone else's light by strobing. Not at all
     // while paused, or the loop would go on without the simulation.
-    memory[i].x = mix(memory[i].x, max(light.x, 0.0) + fixed.w, u.finish.z);
-    textureStore(light_out, pixel, vec4f(max(yc_to_rgb(light), vec3f(0.0)) + fixed.rgb, memory[i].x));
+    memory[i].x = mix(memory[i].x, max(brightness(light), 0.0) + fixed.w, u.finish.z);
+    var color : vec3f;
+    if (COLORED) { color = light; } else { color = yc_to_rgb(light); }
+    textureStore(light_out, pixel, vec4f(max(color, vec3f(0.0)) + fixed.rgb, memory[i].x));
 }
 
 @compute @workgroup_size(8, 8)

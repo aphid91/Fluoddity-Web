@@ -115,9 +115,12 @@ test('the host and the shaders agree on sizes', () => {
   }
   assert.equal(constant(solver, 'WORKGROUP'), 256);
   for (const words of ['kept', 'other', 'arriving']) {
-    const [, plain, lit] =
-      new RegExp(`fn ${words}_words\\(\\) -> i32 \\{ return select\\((\\d), (\\d), OUTSIDE\\); \\}`).exec(solve)!;
-    for (const [name, count] of [['plain', plain], ['outside', lit]] as const) {
+    const [, plain, lit, , colored = lit] = new RegExp(
+      `fn ${words}_words\\(\\) -> i32 \\{ return select\\((\\d), (?:select\\()?(\\d)(, (\\d), COLORED\\))?, OUTSIDE\\); \\}`,
+    ).exec(solve)!;
+    for (const [name, count] of [
+      ['plain', plain], ['outside', lit], ['outsideColored', colored],
+    ] as const) {
       assert.match(solver, new RegExp(`${name}: \\{[^}]*${words}: ${4 * Number(count)}\\b`));
     }
   }
@@ -143,6 +146,10 @@ test('absorption changes what particles stop, and nothing they give', () => {
   assert.match(grid, /scene\[i\]\.w \+ \(1\.0 - u\.bar\.w\) \* density/);
 });
 
+test('Coloured Absorption is off unless a pipeline asks for it', () => {
+  for (const source of [grid, solve]) assert.match(source, /override COLORED : bool = false;/);
+});
+
 test('a beam leaves each end of a step the way that end faces', () => {
   assert.match(solve, /return join\(Ray\(p\.F, p\.B, p\.T, p\.SF, p\.SB\), Ray\(q\.F, q\.B, q\.T, q\.SF, q\.SB\)\);/);
   assert.match(solve, /Half\(light \* beam\(v\.zw, ahead\), light \* beam\(v\.zw, -ahead\)/);
@@ -153,7 +160,10 @@ test('a beam leaves each end of a step the way that end faces', () => {
 test('light going back along a ray is turned back', () => {
   // The conjugate that keeps `down` the exact derivative of `up`. Without it
   // hue drag still looks plausible, and is wrong for half the light.
-  assert.match(solve, /fn turn_back\(T: vec3f\) -> vec3f \{ return vec3f\(T\.xy, -T\.z\); \}/);
+  assert.match(
+    solve,
+    /fn turn_back\(T: vec3f\) -> vec3f \{\s*if \(COLORED\) \{ return T; \}\s*return vec3f\(T\.xy, -T\.z\);\s*\}/,
+  );
   assert.match(solve, /p\.B \+ through\(turn_back\(p\.T\), q\.B\)/);
   assert.match(solve, /through\(turn_back\(q\.T\), m\.far\)/);
 });

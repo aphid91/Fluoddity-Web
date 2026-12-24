@@ -29,25 +29,36 @@ import {
 } from './lightMath.ts';
 
 const WORKGROUP = 256;
-/** `kept_words()` and so on in the shader, in bytes: without static lights, and with. */
+/**
+ * `kept_words()` and so on in the shader, in bytes: without static lights, with
+ * them, and with them and Coloured Absorption, which alone needs nothing more.
+ */
 const RAY_BYTES = {
   plain: { kept: 12, other: 8, arriving: 12 },
   outside: { kept: 16, other: 12, arriving: 20 },
+  outsideColored: { kept: 20, other: 12, arriving: 24 },
 } as const;
 const PARAMS_SIZE = 48;
-const FRAME_SIZE = 16;
+const FRAME_SIZE = 48;
 
 const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
 
-/** The four kernels. */
-export type SolverPipelines = Readonly<Record<EntryPoint, GPUComputePipeline>>;
+/** The four kernels, and whether they are for Coloured Absorption. */
+export type SolverPipelines = Readonly<Record<EntryPoint, GPUComputePipeline>> & {
+  readonly colored: boolean;
+};
+
+type Rgb = readonly [number, number, number];
+const DARK: Rgb = [0, 0, 0];
 
 export async function createSolverPipelines(
   device: GPUDevice,
   module: GPUShaderModule,
   /** Whether for solving with static lights: `OUTSIDE` in the shader. */
   outside: boolean,
+  /** Whether each colour has its own extinction: `COLORED`. */
+  colored = false,
 ): Promise<SolverPipelines> {
   const layouts = {
     up: layoutFor(device, 'up', [0, 1, 5, 6, 12], [7, 8], [2, 3]),
@@ -60,12 +71,12 @@ export async function createSolverPipelines(
       device.createComputePipelineAsync({
         label: `light-${entryPoint}`,
         layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
-        compute: { module, entryPoint, constants: { OUTSIDE: outside ? 1 : 0 } },
+        compute: { module, entryPoint, constants: { OUTSIDE: outside ? 1 : 0, COLORED: colored ? 1 : 0 } },
       }),
     ),
   );
   const [up, around, down, gather] = built;
-  return { up: up!, around: around!, down: down!, gather: gather! };
+  return { up: up!, around: around!, down: down!, gather: gather!, colored };
 }
 
 /** Explicit, because no one kernel uses every binding of `scene` and `params`. */
@@ -101,7 +112,7 @@ interface Step {
 
 export class LightSolver {
   readonly grid: LightGrid;
-  /** Per pixel: source colour as (Y, C), and extinction per world unit. */
+  /** Per pixel: source colour as (Y, C), and extinction per world unit. For Coloured Absorption see the shader. */
   readonly scene: GPUBuffer;
   /** Per pixel: radians of hue per pixel step in x and in y, then which way it shines. */
   readonly vectors: GPUBuffer;
@@ -174,7 +185,8 @@ export class LightSolver {
   private buildRays(outside: boolean): void {
     const { device, pipelines, worldSize } = this;
     const { width, height } = this.grid;
-    const bytes = outside ? RAY_BYTES.outside : RAY_BYTES.plain;
+    const lit = pipelines.colored ? RAY_BYTES.outsideColored : RAY_BYTES.outside;
+    const bytes = outside ? lit : RAY_BYTES.plain;
     for (const buffer of this.rayBuffers) buffer.destroy();
     this.rayBuffers = [];
     this.steps = [];
@@ -288,11 +300,15 @@ export class LightSolver {
 
   }
 
-  /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
-  setFrame(wrap: boolean): void {
+  /**
+   * Whether light leaving one edge comes back at the other, and the static lights,
+   * which only Coloured Absorption solves for in colour. Before the encoder opens.
+   */
+  setFrame(wrap: boolean, bar: Rgb = DARK, sun: Rgb = DARK): void {
     this.wrap = wrap;
     const data = new ArrayBuffer(FRAME_SIZE);
     new Int32Array(data)[0] = wrap ? 1 : 0;
+    new Float32Array(data).set([...bar, 0, ...sun], 4);
     this.device.queue.writeBuffer(this.frameUniforms, 0, data);
   }
 

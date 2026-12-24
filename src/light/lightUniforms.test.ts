@@ -6,6 +6,7 @@ import { DEFAULT_PREFERENCES } from '../prefs/preferences.ts';
 import { LIGHT_FIELDS } from './lightPresets.ts';
 import {
   LIGHT_UNIFORM_SIZE,
+  absorptionOf,
   type LightUniformInputs,
   hazeDensity,
   lightSettingsDiffer,
@@ -114,6 +115,19 @@ test('absorption leaves particles stopping at least what they give back', () => 
   const f32 = new Float32Array(packLightUniforms({ ...INPUTS, settings }));
   close(f32[47], 0.75);
   close(f32[51], 0.25);
+});
+
+test('a colour is absorbed least where it is brightest, and never less than ordinary', () => {
+  assert.deepEqual(absorptionOf(0xff0000, 4), [1, 5, 5]);
+  // No colour changes nothing, however dark; nor does any at no strength.
+  for (const grey of [0xffffff, 0x808080, 0]) assert.deepEqual(absorptionOf(grey, 4), [1, 1, 1]);
+  assert.deepEqual(absorptionOf(0x12ab34, 0), [1, 1, 1]);
+  const settings = {
+    ...INPUTS.settings, absorption: 0.5, bounce: 0.5, filter: 4, filterColor: 0x00ff00, hazeColor: 0x0000ff,
+  };
+  const f32 = new Float32Array(packLightUniforms({ ...INPUTS, settings }));
+  const haze = hazeDensity(settings.haze);
+  [5 * haze, 5 * haze, haze, 0, 1.75, 0.75, 1.75].forEach((v, i) => close(f32[212 + i], v));
 });
 
 test('a selected cohort pins moonlight', () => {

@@ -1617,6 +1617,28 @@ nothing about the light, and the sprites are sharp however coarse it is.
   the two together have to stay below one or the light would grow for ever. Haze
   gives nothing back, or it would wash out every shadow.
 
+### Coloured Absorption
+
+Off, it is nothing: its kernels are not compiled, and the plain ones are built with
+`COLORED` false, which removes it. On, red, green and blue each have an extinction,
+so light changes colour with how much it has crossed.
+
+- **No channel is stopped less than before**; the ones the chosen colour lacks are
+  stopped up to `1 + strength` times as much (`absorptionOf`). So white is exactly
+  the plain picture, and Bounce Light still always dies away. Walls stay grey.
+- **It replaces Hue Drag.** Turning a hue mixes the channels and absorption tells
+  them apart, so having both would need a 3x3 matrix for each ray's transmittance.
+  With absorption alone it is three numbers, as before, and rays take no more
+  memory. `vectors.xy` holds extinction instead of hue turns, and the light is RGB.
+- **The Bar and the Sun are solved in colour**, as they cannot be coloured at the end:
+  the Bar joins the lamps' light, and each channel sees its own share of the rim for
+  the Sun. That takes 24 bytes of `arriving` rather than 20, and 20 of `kept`, not 16.
+- Switching drops the scene's past, which is stored in the other form.
+
+Checked against the plain solve by reading back the light: with white it agrees to
+0.04%, and with red, each channel agrees as closely with a plain solve at that
+channel's extinction.
+
 ### The Bar and the Sun
 
 Two lights that are not particles and shine in from outside the world. The solve
