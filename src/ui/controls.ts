@@ -707,7 +707,10 @@ export function paramsFor(setting: Setting): Record<string, unknown> {
 
     case COLOR:
       // A number has to be called a colour, or it gets a number box.
-      return { view: 'color' };
+      //
+      // Inline, because a popup shuts itself on losing focus, and `focusRelease.ts`
+      // takes focus away on the very click that opens it.
+      return { view: 'color', picker: 'inline' };
 
     case INT:
     case GATED_INT:
