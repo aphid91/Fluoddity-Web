@@ -1562,7 +1562,9 @@ nothing about the light, and the sprites are sharp however coarse it is.
   it ...) brought to 0..1, and a particle is lit when
   `fract(sensitivity * signal + offset) > 1 - glow`. One band lights the highest,
   minus one the lowest. A second signal can be added to the first, and Drift moves
-  Offset with time. The full list is `SIGNAL_*` in `lightCommon.wgsl`.
+  Offset with time: the slider itself (`lightDrift.ts`), as Orbit does a static
+  light's Angle. There is no hidden phase, so what a link carries is what is on screen.
+  A slider being dragged or typed in waits. The full list is `SIGNAL_*` in `lightCommon.wgsl`.
 - **Most signals are ranks**, not values: raw scales are arbitrary and differ from
   rule to rule. `survey` samples the population into a histogram, `measure` turns
   that into a table of ranks, and every band then holds the same share of

@@ -57,6 +57,7 @@ import {
 import { lightSettingsDiffer, lightSettingsFrom } from '../light/lightUniforms.ts';
 import type { CameraMode } from '../camera/cameraState.ts';
 import type { ShoveState } from '../particleSystem/uniforms.ts';
+import { DRIFTS, DRIFT_FRAME_S, driftLight } from '../light/lightDrift.ts';
 import { displayFor } from '../light/lightDisplay.ts';
 import {
   type CameraPose,
@@ -871,6 +872,7 @@ export class Orchestrator implements CommandBus {
     // in between the steps, further down.
     const plan = this.advanceScript(input.dt);
     this.scriptRecorder?.observe(this.watched(), performance.now());
+    this.driftLight();
 
     // PICKING IS DELIBERATELY NOT RUN PER FRAME. A pick dispatches over every
     // entity, which measured in the tens of milliseconds per frame at large
@@ -3049,6 +3051,27 @@ export class Orchestrator implements CommandBus {
   }
 
   /**
+   * The Light settings that move by themselves. Not `adoptPreferences`: nobody chose
+   * where they are this frame, so it is not logged, and stored only now and then.
+   */
+  private driftLight(): void {
+    if (this.playback !== null || this.paused || this.camera.state.mode !== 'light') return;
+    const prefs = driftLight(this.prefs, DRIFT_FRAME_S, this.heldSetting());
+    if (prefs === this.prefs) return;
+    this.prefs = prefs;
+    this.scriptRecorder?.drifted(prefs);
+    const now = performance.now();
+    if (now - this.driftStored < DRIFT_STORE_MS) return;
+    this.driftStored = now;
+    savePreferences(prefs);
+  }
+
+  private driftStored = 0;
+
+  /** The preference the user is dragging or typing. Told by `main.ts`. */
+  heldSetting: () => string | null = () => null;
+
+  /**
    * The script carries the look it is to be seen with, for whoever opens the
    * project. Here that is whatever the user has it set to, so it follows their
    * edits; it differs from the live look only until they touch it.
@@ -3061,6 +3084,10 @@ export class Orchestrator implements CommandBus {
     const after = lookOf(prefs, this.camera.state.mode);
     const changed = Object.entries(after.prefs).filter(([f, v]) => before.prefs[f] !== v);
     if (prefs !== this.prefs && changed.length === 0) return;
+    // Drift turned off, or on: from where it had got to, which was nobody's edit.
+    for (const { rate, moves } of DRIFTS) {
+      if (before.prefs[rate] !== after.prefs[rate]) changed.push([moves, after.prefs[moves]!]);
+    }
     const look = {
       view: prefs === this.prefs ? after.view : script.look.view,
       prefs: { ...script.look.prefs, ...Object.fromEntries(changed) },
@@ -3214,7 +3241,9 @@ export class Orchestrator implements CommandBus {
       player.rewind();
       this.beginScript();
     }
-    const plan = player.advance(video ? 1 : scriptFrames(dt));
+    const frames = video ? 1 : scriptFrames(dt);
+    const plan = player.advance(frames);
+    if (this.camera.state.mode === 'light') player.drift(frames);
     this.installSettings(player.settings);
     this.camera.state.pan = [plan.cam.x, plan.cam.y];
     this.camera.state.setZoom(plan.cam.zoom);
@@ -4353,6 +4382,9 @@ function asRecord(
   }
   return out;
 }
+
+/** How often a drifting light is written to storage. Any other edit stores it too. */
+const DRIFT_STORE_MS = 1000;
 
 /** A stroke as a script keeps it. */
 function strokeOf(

@@ -1,3 +1,4 @@
+import { DRIFTS, driftLight } from './lightDrift.ts';
 import { LIGHT_DISPLAY_FIELDS } from './lightDisplay.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ const OURS = BUILT_IN_PRESETS.map((p) => p.name);
 const NOW = { ...lightFieldsOf(DEFAULT_PREFERENCES), lightHaze: 0.77, lightQuality: 2 };
 
 test('a preset holds every Light setting there is', () => {
-  assert.equal(LIGHT_FIELDS.length, Object.keys(lightSettingsFrom(DEFAULT_PREFERENCES)).length + LIGHT_DISPLAY_FIELDS.size);
+  assert.equal(LIGHT_FIELDS.length, Object.keys(lightSettingsFrom(DEFAULT_PREFERENCES)).length + LIGHT_DISPLAY_FIELDS.size + DRIFTS.length);
   const inGroup = SETTINGS.filter((s) => s.group.startsWith('Light')).map((s) => s.field);
   assert.deepEqual([...LIGHT_FIELDS].sort(), inGroup.sort());
   assert.ok(LIGHT_FIELDS.every((k) => PREFERENCE_KEYS.includes(k)));
@@ -146,4 +147,15 @@ test('a browser that will not store says so instead of pretending', () => {
     assert.equal(presets.save('Mine', NOW), false);
     assert.deepEqual(presets.names(), OURS);
   }
+});
+
+test('a drifting preset keeps its name as it drifts', () => {
+  const presets = new LightPresets(fakeStorage());
+  const prefs = { ...DEFAULT_PREFERENCES, ...presets.pick('Kaleidoscope')! };
+  const later = lightFieldsOf(driftLight(prefs, 2));
+  assert.notEqual(later.lightOffset, prefs.lightOffset);
+  assert.equal(presets.nameOf(later), 'Kaleidoscope');
+  assert.equal(presets.nameOf({ ...later, lightDrift: 0 }), CUSTOM_NAME);
+  const still = lightFieldsOf(DEFAULT_PREFERENCES);
+  assert.equal(presets.nameOf({ ...still, lightOffset: 0.3 }), CUSTOM_NAME);
 });

@@ -189,6 +189,38 @@ test('sliders glide, but not into or out of a new behavior', () => {
   assert.ok(isSmooth('p.lightHaze') && !isSmooth('c0.cohorts') && !isSmooth('c0.mutationSeed'));
 });
 
+test('drift is replayed and not written down, and stops where it stopped', () => {
+  const lit = (change: object): Watched => ({
+    ...NOW, view: 'light', prefs: { ...NOW.prefs, lightDrift: 1, ...change },
+  });
+  const recorder = new ScriptRecorder(lit({}), []);
+  for (let i = 1; i <= 30; i++) {
+    recorder.observe(lit({ lightOffset: (i - 1) / 100 }), i);
+    recorder.drifted(lit({ lightOffset: i / 100 }).prefs);
+    recorder.advance(4, null);
+  }
+  recorder.observe(lit({ lightOffset: 0.3, lightDrift: 0 }), 31);
+  recorder.advance(4, null);
+  const s = recorder.finish();
+  assert.deepEqual(
+    s.events.map((e) => (e.k === 'set' ? [e.t, e.f, e.v] : e.k)).sort(),
+    [[120, 'p.lightDrift', 0], [120, 'p.lightOffset', 0.3]],
+  );
+
+  for (const speed of [1, 4]) {
+    const player = new ScriptPlayer(s, NOW, { ...NONE, smoothSliders: 0.5 }, speed);
+    let moved = false;
+    while (!player.finished) {
+      const { segments } = player.advance(1);
+      player.drift(1);
+      moved ||= (readField(player.settings, 'p.lightOffset') as number) > 0;
+      for (const { events } of segments) player.apply(events);
+    }
+    assert.ok(moved);
+    assert.equal(readField(player.settings, 'p.lightOffset'), 0.3, String(speed));
+  }
+});
+
 test('while paused only the last of each thing counts, and every stroke does', () => {
   const recorder = new ScriptRecorder(NOW, []);
   recorder.stroke(STROKE);

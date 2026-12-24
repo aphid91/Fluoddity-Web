@@ -1,3 +1,4 @@
+import { DRIFTS } from './lightDrift.ts';
 import { LIGHT_DISPLAY_FIELDS } from './lightDisplay.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +26,6 @@ const INPUTS: LightUniformInputs = {
     { hue: 0.5, saturation: 0.6, colorSensitivity: 0.7, colorOffset: 0.8 },
   ],
   settings: lightSettingsFrom(DEFAULT_PREFERENCES),
-  drifted: 0,
   running: true,
   solves: 1,
 };
@@ -112,17 +112,14 @@ test('a selected cohort pins moonlight', () => {
   }
 });
 
-test('drift adds to offset, going round', () => {
-  const settings = { ...INPUTS.settings, offset: 0.75 };
-  close(new Float32Array(packLightUniforms({ ...INPUTS, settings, drifted: 0.5 }))[24]!, 0.25);
-});
-
 test('only a light setting counts as a light change', () => {
   const p = DEFAULT_PREFERENCES;
   assert.equal(lightSettingsDiffer(p, { ...p, brightness: 1 }), false);
   for (const key of LIGHT_FIELDS) {
     // The tone is put on afterwards, by the assembler, which runs on held frames too.
     if (LIGHT_DISPLAY_FIELDS.has(key)) continue;
+    // A rate shows nothing until it has moved something.
+    if (DRIFTS.some((d) => d.rate === key)) continue;
     assert.equal(lightSettingsDiffer(p, { ...p, [key]: p[key] + 1 }), true, key);
   }
 });

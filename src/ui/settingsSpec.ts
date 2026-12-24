@@ -284,8 +284,8 @@ function staticLight(
       lo: -10.0,
       hi: 10.0,
       help:
-        '(Light View) Carries this light around the world by itself, in turns per ' +
-        'minute, on top of its angle.',
+        '(Light View) Turns the angle above by itself, in turns per minute, which ' +
+        'carries this light around the world.',
     }),
   ];
 }
@@ -1215,8 +1215,8 @@ export const SETTINGS: readonly Setting[] = [
     lo: -1.0,
     hi: 1.0,
     help:
-      '(Light View) Moves Offset by itself, in bands per second, so that the light ' +
-      'sweeps through the signal.',
+      '(Light View) Moves the Offset slider by itself, in bands per second, so that the ' +
+      'light sweeps through the signal. At 0 it stays where it has got to.',
     group: 'Light Emitters',
   }),
   setting({

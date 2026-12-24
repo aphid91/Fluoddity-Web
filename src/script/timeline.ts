@@ -6,6 +6,7 @@
  * it. The arithmetic is Autograd's (`web/script.js`).
  */
 
+import { DRIFTS } from '../light/lightDrift.ts';
 import type { CameraPose, Script, ScriptEvent, Value } from './script.ts';
 import { isSmooth, parseField } from './script.ts';
 
@@ -270,8 +271,19 @@ export function sliderPaths(
   if (smooth <= 0) return paths;
   type Key = { sec: number; v: number; jump: boolean };
   const keys = new Map<string, Key[]>();
+  // A path would hold these still between the places they were put.
+  const adrift = new Set(
+    DRIFTS.filter(({ rate }) => {
+      const f = `p.${rate}`;
+      return (
+        (script.start.values[f] ?? script.look.prefs[rate] ?? 0) !== 0 ||
+        script.events.some((e) => e.k === 'set' && e.f === f && e.v !== 0)
+      );
+    }).map(({ moves }) => `p.${moves}`),
+  );
   for (const e of script.events) {
     if (e.k !== 'set' || typeof e.v !== 'number' || !isSmooth(e.f)) continue;
+    if (adrift.has(e.f)) continue;
     const start = script.start.values[e.f];
     if (typeof start === 'number') keys.set(e.f, [{ sec: 0, v: start, jump: false }]);
   }

@@ -19,6 +19,7 @@
  * sub-steps.
  */
 
+import { watchHeldSetting } from './ui/heldSetting.ts';
 import { acquireDevice, showUnavailableOverlay, WebGPUUnavailable } from './gpu/device.ts';
 import { enablePassTimer, passTimings } from './gpu/passTimer.ts';
 import { createSurface, type Surface } from './app/surface.ts';
@@ -757,6 +758,7 @@ async function start(): Promise<void> {
   // above, where every route -- this key, the Editor menu item and the
   // corner gear -- converges, so this handler no longer sets it itself.
   endScriptOnInput(orchestrator);
+  orchestrator.heldSetting = watchHeldSetting();
 
   const input = bindInput({
     surface,

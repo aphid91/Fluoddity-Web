@@ -16,6 +16,7 @@ import {
   startSettings,
   withFields,
 } from './script.ts';
+import { driftLight } from '../light/lightDrift.ts';
 import { CameraPath, SCRIPT_FPS, type SliderPath, Timeline, sliderPaths } from './timeline.ts';
 
 /** A run of steps with nothing to do between them. */
@@ -111,6 +112,11 @@ export class ScriptPlayer {
       if (!this.isEased(event)) segments.at(-1)!.events.push(event);
     }
     return { steps, segments, cam: this.camera.at(sec) };
+  }
+
+  /** Let the light drift, as it does when nothing is playing. */
+  drift(frames: number): void {
+    this.now = { ...this.now, prefs: driftLight(this.now.prefs, frames / SCRIPT_FPS) };
   }
 
   /** A slider being smoothed follows its path instead, but a jump is a jump. */

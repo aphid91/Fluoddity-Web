@@ -42,6 +42,7 @@ import {
   WORLD,
   outsideMinMagnitude,
 } from '../ui/settingsSpec.ts';
+import { DRIFTS } from '../light/lightDrift.ts';
 import { type LightPresetControl, addLightPresets } from '../ui/lightPresetControl.ts';
 import type { SimulationConfig, WorldSettings } from '../particleSystem/config.ts';
 import {
@@ -548,6 +549,27 @@ ${body}`;
     this.lightPresets.refresh(this.prefValues);
   }
 
+  /** Each preference's own blade, for `follow`. */
+  private readonly prefBlades = new Map<string, { refresh(): void }>();
+  private following = false;
+
+  /**
+   * Adopt a preference that moves by itself. Every frame, so only its own blade is
+   * redrawn: `adoptPreferences` does the whole pane.
+   */
+  follow(prefs: Preferences): void {
+    const before = this.committed;
+    this.committed = prefs;
+    this.following = true;
+    for (const { moves } of DRIFTS) {
+      if (before[moves] === prefs[moves]) continue;
+      this.prefValues[moves] = prefs[moves];
+      this.prefBlades.get(moves)?.refresh();
+    }
+    this.following = false;
+    this.lightPresets?.refresh(this.prefValues);
+  }
+
   private bindPref(
     folder: FolderApi,
     field: string,
@@ -557,8 +579,11 @@ ${body}`;
   ): void {
     const blade = folder.addBinding(this.prefValues, field, params);
     blade.element.title = help;
+    blade.element.dataset['setting'] = `prefs.${field}`;
+    this.prefBlades.set(field, blade);
 
     blade.on('change', (ev) => {
+      if (this.following) return;
       if (disruptive && !ev.last) return;
       const next = {
         ...this.committed,

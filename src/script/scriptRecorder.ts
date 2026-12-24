@@ -9,6 +9,8 @@
  */
 
 import type { ShoveState } from '../particleSystem/uniforms.ts';
+import { DRIFTS } from '../light/lightDrift.ts';
+import type { Preferences } from '../prefs/preferences.ts';
 import type { CameraMode } from '../camera/cameraState.ts';
 import type { FieldLayer } from '../strafeField/fieldLayer.ts';
 import { ruleChanged } from '../project/project.ts';
@@ -77,12 +79,22 @@ export class ScriptRecorder {
       for (const field of SCRIPT_PREFS) {
         if (now.prefs[field] !== before.prefs[field]) this.set(`p.${field}`, now.prefs[field]);
       }
+      // Where Drift had carried its setting to when it was changed. A replay at another
+      // speed gets there in another time.
+      for (const { rate, moves } of DRIFTS) {
+        if (now.prefs[rate] !== before.prefs[rate]) this.set(`p.${moves}`, now.prefs[moves]);
+      }
       const rate = now.prefs.physicsSteps;
       if (rate !== before.prefs.physicsSteps) this.push({ t, k: 'rate', rate });
     }
     if (now.view !== before.view) this.push({ t, k: 'view', mode: now.view });
     if (now.cohort !== before.cohort) this.push({ t, k: 'cohort', cohort: now.cohort });
     this.watchCamera(now.cam, ms);
+  }
+
+  /** The preferences after the light has drifted, which a replay does by itself. */
+  drifted(prefs: Preferences): void {
+    this.last = { ...this.last, prefs };
   }
 
   private watchCamera(pose: CameraPose, ms: number, force = false): void {

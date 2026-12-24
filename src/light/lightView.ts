@@ -50,7 +50,7 @@ export interface LightFrame {
   readonly wraps: boolean;
   /** The painted field, whose walls block light. */
   readonly field: GPUTextureView;
-  /** Whether time is passing. Drift stands still when it is not. */
+  /** Whether time is passing. */
   readonly running: boolean;
   /** Solve the light for every motion-blur sample, not just the frame's first. */
   readonly perSample: boolean;
@@ -156,12 +156,6 @@ const DEPOSITS = 6;
 const SPLAT_WORKGROUP = 256;
 /** `@workgroup_size(8, 8)` in its two per-pixel kernels. */
 const PIXEL_WORKGROUP = 8;
-/**
- * Seconds a displayed frame counts for. By the frame and not the clock, as the
- * simulation is, so that an exported video drifts as the screen did.
- */
-const FRAME_SECONDS = 1 / 60;
-
 export class LightView {
   private readonly device: GPUDevice;
   private readonly uniforms: GPUBuffer;
@@ -179,11 +173,7 @@ export class LightView {
   private solved = false;
   /** Whether the next solve has to start without a past: see `forget`. */
   private forgetting = false;
-  /** Summed rather than worked out from a time, so changing Drift never jumps. */
-  private drifted = 0;
   /** Turns the static lights have made by themselves, likewise. */
-  private barOrbited = 0;
-  private sunOrbited = 0;
   /** Whether this frame has static lights, and Bounce Light. */
   private lit: LitPipelines | null = null;
   private bouncing: BouncePipelines | null = null;
@@ -249,12 +239,6 @@ export class LightView {
     const resolution = resolutionFor(light.settings.quality) ?? this.autoResolution;
     const sized = this.size(this.pipelines, gridFor(resolution, aspect), frame.canvasSize);
     this.bind(sized, frame.entities, light.field);
-    if (light.running) {
-      const { drift, barOrbit, sunOrbit } = light.settings;
-      this.drifted = (this.drifted + drift * FRAME_SECONDS) % 1;
-      this.barOrbited = (this.barOrbited + (barOrbit * FRAME_SECONDS) / 60) % 1;
-      this.sunOrbited = (this.sunOrbited + (sunOrbit * FRAME_SECONDS) / 60) % 1;
-    }
     this.prepareLit(sized, light.settings);
     sized.solver.setFrame(light.wraps && this.lit === null);
     this.bouncing = light.settings.bounce > 0 ? this.lazyBounce.get() : null;
@@ -270,7 +254,6 @@ export class LightView {
         highlightedCohort: frame.highlightedCohort ?? -1,
         swatches: frame.swatchColors ?? [],
         settings: light.settings,
-        drifted: this.drifted,
         running: light.running,
         solves: light.perSample ? samples : 1,
       }),
@@ -286,9 +269,9 @@ export class LightView {
       this.lit === null
         ? null
         : {
-            barTurn: s.barAngle / 360 + this.barOrbited,
+            barTurn: s.barAngle / 360,
             barSpan: s.barSpan,
-            sunTurn: s.sunAngle / 360 + this.sunOrbited,
+            sunTurn: s.sunAngle / 360,
             sunSpread: (s.sunSoftness * Math.PI) / 180,
           },
     );

@@ -23,6 +23,8 @@ import { createSurface } from '../app/surface.ts';
 import { RenderTargets } from '../app/renderTargets.ts';
 import { Camera } from '../camera/camera.ts';
 import { CameraState } from '../camera/cameraState.ts';
+import { DRIFT_FRAME_S, driftLight } from '../light/lightDrift.ts';
+import { watchHeldSetting } from '../ui/heldSetting.ts';
 import { Assembler } from '../assembler/assembler.ts';
 import { StrafeField } from '../strafeField/strafeField.ts';
 import { ParticleSystem } from '../particleSystem/particleSystem.ts';
@@ -2005,6 +2007,9 @@ async function main(): Promise<void> {
   // --- frame loop ----------------------------------------------------------
 
   let last = performance.now();
+  const heldSetting = watchHeldSetting();
+  /** When a drifting light was last written to storage. */
+  let driftStored = 0;
 
   const frame = (now: number): void => {
     // Clamped: a backgrounded tab returns a dt of many seconds, which would ask
@@ -2033,6 +2038,19 @@ async function main(): Promise<void> {
     let action: BrushAction | null = null;
     if ((buttons & 1) !== 0) action = BRUSH_SPAWN;
     else if ((buttons & 2) !== 0) action = BRUSH_ERASE;
+
+    // The light drifts, which moves its own sliders.
+    if (camera.state.mode === 'light' && !orch.paused) {
+      const drifted = driftLight(live, DRIFT_FRAME_S, heldSetting());
+      if (drifted !== live) {
+        live = drifted;
+        prefsWindow.follow(live);
+        if (now - driftStored > 1000) {
+          driftStored = now;
+          savePreferences(live);
+        }
+      }
+    }
 
     orch.runFrame(
       { cursor, action, windowSize: size, dt, shift: shiftHeld },

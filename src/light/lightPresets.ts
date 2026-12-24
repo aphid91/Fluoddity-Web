@@ -19,6 +19,7 @@ import {
   coerce,
   upgradeLight,
 } from '../prefs/preferences.ts';
+import { DRIFTS } from './lightDrift.ts';
 import { colorOfHue } from './lightColor.ts';
 
 export type LightField = Extract<PreferenceKey, `light${string}`>;
@@ -178,8 +179,13 @@ export class LightPresets {
    * moving it back does too. The last pick only decides between equals.
    */
   nameOf(settings: LightPresetSettings): string {
+    // Where a drifting preset has drifted to is not a change to it.
+    const adrift = (p: LightPreset, k: LightField): boolean =>
+      DRIFTS.some((d) => d.moves === k && (p.settings[d.rate] ?? 0) !== 0);
     const matches = [...this.own, ...BUILT_IN_PRESETS].filter((p) =>
-      LIGHT_FIELDS.every((k) => p.settings[k] === undefined || p.settings[k] === settings[k]),
+      LIGHT_FIELDS.every((k) => 
+          p.settings[k] === undefined || p.settings[k] === settings[k] || adrift(p, k),
+      ),
     );
     return (matches.find((p) => p.name === this.picked) ?? matches[0])?.name ?? CUSTOM_NAME;
   }

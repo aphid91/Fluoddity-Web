@@ -30,8 +30,6 @@ export interface LightSettings {
   readonly sensitivity2: number;
   /** In bands. */
   readonly offset: number;
-  /** Signed: bands per second that Offset moves by itself. */
-  readonly drift: number;
   /** 0..1: the lit fraction of each band. */
   readonly ratio: number;
   /** 0..1: from bands with hard edges to ones that only swell and fade. */
@@ -77,14 +75,11 @@ export interface LightSettings {
   readonly barAngle: number;
   /** 0..1: the share of the world's edge it covers. */
   readonly barSpan: number;
-  /** In turns a minute. */
-  readonly barOrbit: number;
   readonly sun: number;
   readonly sunColor: number;
   readonly sunAngle: number;
   /** Degrees from the middle of its disc to its edge. */
   readonly sunSoftness: number;
-  readonly sunOrbit: number;
 
   // --- surfaces ---
   /** Brightness of a lamp itself, and of matter with light on it; 1 is ordinary. */
@@ -110,7 +105,6 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     sensitivity: prefs.lightSensitivity,
     sensitivity2: prefs.lightSensitivity2,
     offset: prefs.lightOffset,
-    drift: prefs.lightDrift,
     ratio: prefs.lightRatio,
     softness: prefs.lightSoftness,
     unlitGlow: prefs.lightUnlitGlow,
@@ -131,12 +125,10 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     barColor: prefs.lightBarColor,
     barAngle: prefs.lightBarAngle,
     barSpan: prefs.lightBarSpan,
-    barOrbit: prefs.lightBarOrbit,
     sun: prefs.lightSun,
     sunColor: prefs.lightSunColor,
     sunAngle: prefs.lightSunAngle,
     sunSoftness: prefs.lightSunSoftness,
-    sunOrbit: prefs.lightSunOrbit,
     lampBrightness: prefs.lightLampBrightness,
     bodyBrightness: prefs.lightBodyBrightness,
     bodyColor: prefs.lightBodyColor,
@@ -247,8 +239,6 @@ export interface LightUniformInputs {
   readonly highlightedCohort: number;
   readonly swatches: readonly SwatchAppearance[];
   readonly settings: LightSettings;
-  /** How far Drift has carried the bands by now, on top of Offset. */
-  readonly drifted: number;
   /** Whether time is passing: see `LightFrame.running`. */
   readonly running: boolean;
   /** How many times the light is solved in this displayed frame. */
@@ -286,10 +276,7 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     16,
   );
   f32.set([settings.signal, settings.sensitivity, settings.signal2, settings.sensitivity2], 20);
-  // The whole bands dropped, so that a drift left running for hours keeps its
-  // precision.
-  const offset = (settings.offset + inputs.drifted) % 1;
-  f32.set([offset, settings.ratio, settings.softness, settings.unlitGlow], 24);
+  f32.set([settings.offset, settings.ratio, settings.softness, settings.unlitGlow], 24);
   f32.set(
     [settings.strength, settings.air, 2 * Math.PI * settings.hueShift, settings.saturation],
     28,
