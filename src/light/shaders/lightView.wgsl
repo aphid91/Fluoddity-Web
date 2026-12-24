@@ -18,13 +18,24 @@
 @group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
 
+// Smoke sees the world as a sheet this thick, in world units, looked down on.
+const SHEET : f32 = 0.02;
+
 @fragment
 fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
     let uv = screen_ndc_to_canvas_uv(in.uv * 2.0 - 1.0, u.canvas_res.xy, u.canvas_res.zw,
                                      u.camera.xy, u.camera.z);
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
-    return vec4f(u.light.y * light, 1.0);
+    // Air shows light because something in it scatters some up to us. Without Smoke
+    // that is the same everywhere; with it, it is the particles, as much as a sheet
+    // of them that dense would. Never more than plain air, however crowded.
+    var shown = 1.0;
+    if (u.sun.w > 0.0) {
+        let density = textureSampleLevel(matter_texture, light_sampler, uv, 0.0).y;
+        shown = mix(1.0, 1.0 - exp(-SHEET * density), u.sun.w);
+    }
+    return vec4f(u.light.y * shown * light, 1.0);
 }
 
 struct SpriteOut {

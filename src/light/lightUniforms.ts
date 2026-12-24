@@ -49,8 +49,12 @@ export interface LightSettings {
   readonly air: number;
   /** How thick the air is, so how soon light fades. */
   readonly haze: number;
-  /** How much light each particle stops. */
+  /** How dense particles are to light: what each gives off, gives back and stops. */
   readonly shadows: number;
+  /** How much of the light that is not given back they stop, 1 being ordinary. */
+  readonly absorption: number;
+  /** 0..1: how far lit air shows only where there are particles. */
+  readonly smoke: number;
   /** 0..1: how much of the last frame's lamps and shadows linger. */
   readonly afterglow: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
@@ -119,6 +123,8 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     air: prefs.lightAir,
     haze: prefs.lightHaze,
     shadows: prefs.lightShadows,
+    absorption: prefs.lightAbsorption,
+    smoke: prefs.lightSmoke,
     afterglow: prefs.lightAfterglow,
     quality: prefs.lightQuality,
     hueDrag: prefs.lightHueDrag,
@@ -188,6 +194,16 @@ export function hazeDensity(haze: number): number {
  * what looks best is light that gets some way into it.
  */
 const FULL_SHADOW = 0.3;
+
+/**
+ * How much light particles stop, against their density. Light that is stopped was
+ * either absorbed or is given back, and only the first is Absorption's to change:
+ * at 0 particles still stop in proportion to Bounce Light. Were they to give back
+ * more than they stop, bouncing light would grow for ever.
+ */
+export function particleExtinction(absorption: number, bounce: number): number {
+  return bounce + (1 - bounce) * absorption;
+}
 
 /** Extinction of a solid wall, per world unit: even a thin stroke is opaque. */
 const FULL_WALL = 300;
@@ -315,6 +331,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   );
   f32.set(rgbOf(settings.barColor).map((v) => v * FULL_BAR * settings.bar), 44);
   f32.set(rgbOf(settings.sunColor).map((v) => v * settings.sun), 48);
+  f32[47] = particleExtinction(settings.absorption, settings.bounce);
+  f32[51] = settings.smoke;
   writeSwatches(f32, 52, inputs.swatches);
   return buffer;
 }

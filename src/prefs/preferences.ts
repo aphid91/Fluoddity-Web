@@ -166,6 +166,10 @@ export interface Preferences {
   /** How thick the air is, and how much light each particle stops. */
   readonly lightHaze: number;
   readonly lightShadows: number;
+  /** How much of what they do not give back they stop: 0 is clear, 1 ordinary. */
+  readonly lightAbsorption: number;
+  /** How far lit air shows only where there are particles. */
+  readonly lightSmoke: number;
   /** How much of the last frame's lamps and shadows linger into this one. */
   readonly lightAfterglow: number;
   /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
@@ -524,6 +528,8 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightAir: 0.35,
   lightHaze: 0.3,
   lightShadows: 0.5,
+  lightAbsorption: 1,
+  lightSmoke: 0,
   lightAfterglow: 0.6,
   lightQuality: 0,
   lightHueDrag: 1.0,
@@ -637,6 +643,8 @@ export const PREFERENCE_KINDS = {
   lightAir: 'float',
   lightHaze: 'float',
   lightShadows: 'float',
+  lightAbsorption: 'float',
+  lightSmoke: 'float',
   lightAfterglow: 'float',
   lightQuality: 'int',
   lightHueDrag: 'float',

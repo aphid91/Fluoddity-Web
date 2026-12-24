@@ -1089,6 +1089,19 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light',
   }),
   setting({
+    field: 'lightSmoke',
+    label: 'Smoke',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 1.0,
+    help:
+      '(Light View) Makes Air Glow follow the particles: at 1 light only shows in ' +
+      'the air where they are, like a beam in smoke, and empty air is dark.',
+    group: 'Light',
+  }),
+  setting({
     field: 'lightHaze',
     label: 'Haze',
     tier: BASIC,
@@ -1110,7 +1123,21 @@ export const SETTINGS: readonly Setting[] = [
     lo: 0.0,
     hi: 3.0,
     help:
-      '(Light View) How much light each particle blocks.',
+      '(Light View) How dense particles are to light: how much each blocks, and ' +
+      'gives off. To let light through without dimming the lamps, lower Absorption.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightAbsorption',
+    label: 'Absorption',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.0,
+    hi: 4.0,
+    help:
+      '(Light View) How much light particles swallow, leaving alone how much they ' +
+      'give off. At 0 they are clear, and only block what Bounce Light gives back.',
     group: 'Light',
   }),
   setting({

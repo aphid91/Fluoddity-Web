@@ -32,7 +32,7 @@
 @group(0) @binding(7) var light_sampler : sampler;
 @group(0) @binding(8) var<storage, read> result : array<vec4f>;
 @group(0) @binding(9) var light_out : texture_storage_2d<rgba16float, write>;
-// x: extinction
+// x: how crowded it is, for the signal   y: density of particles, as `memory`
 @group(0) @binding(10) var matter_out : texture_storage_2d<rgba16float, write>;
 // The painted field: walls in rg, trails in ba.
 @group(0) @binding(11) var field_texture : texture_2d<f32>;
@@ -40,8 +40,9 @@
 @group(0) @binding(12) var light_texture : texture_2d<f32>;
 @group(0) @binding(13) var matter_texture : texture_2d<f32>;
 @group(0) @binding(14) var<storage, read_write> ranks : array<f32, RANK_WORDS>;
-// Per pixel, how bright it has been lately.
-@group(0) @binding(15) var<storage, read_write> memory : array<f32>;
+// Per pixel. x: how bright it has been lately   y: density of particles, as the
+// extinction they would have at full Absorption, eased as the scene is
+@group(0) @binding(15) var<storage, read_write> memory : array<vec2f>;
 // Three per pixel: the colours of the matter in it, summed as `deposits` are.
 @group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
@@ -96,7 +97,9 @@ fn corner_share(at: Place, o: vec2f) -> f32 {
 }
 fn deposit_bulk(e: Entity) -> f32 { return DEPOSIT_SCALE * 2.0 * e_size(e) / ORDINARY_WIDTH; }
 
-/// Extinction per world unit, for each particle's worth of deposit in a pixel.
+/// Density per world unit, for each particle's worth of deposit in a pixel. What
+/// particles give off, give back and stop are all measured by it: Absorption then
+/// lowers the last alone.
 fn shadow_scale() -> f32 {
     let pixel = 2.0 * world_half_extent_from_res(u.canvas_res.xy) / vec2f(u.grid.xy);
     return u.medium.y * ORDINARY_WIDTH / (pixel.x * pixel.y);
@@ -190,14 +193,15 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
                     f32(atomicExchange(&deposits[at + 2], 0)),
                     f32(atomicExchange(&deposits[at + 3], 0))) / DEPOSIT_SCALE;
 
-    // Extinction is particles per unit area times how wide a shadow each casts.
+    // Density is particles per unit area times how wide a shadow each casts, and
+    // extinction is that times Absorption.
     // Light and shadow come from the same matter: a pixel's source colour is its
     // glow averaged over everything in it that stops light, haze included.
     let shadow = shadow_scale();
     let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
     let push = textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg;
     let wall = wall_density(push);
-    var now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow + wall);
+    var now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow * u.bar.w + wall);
     if (u.look.z > 0.0 && wall > 0.0) {
         // A glowing wall is coloured by which way it pushes.
         let own = hsv2rgb(vec3f(atan2(push.y, push.x) / (2.0 * PI), SIGNAL_SATURATION, 1.0));
@@ -215,6 +219,8 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     let before = vec4f(scene[i].xyz * scene[i].w, scene[i].w);
     let eased = mix(before, now, taken);
     scene[i] = vec4f(eased.xyz / max(eased.w, 1e-9), eased.w);
+    let density = mix(memory[i].y, sum.w * shadow, taken);
+    memory[i].y = density;
 
     // Which way the pixel faces is the average heading of its light, so lamps going
     // all ways, or beside a glowing wall, come out shining all round. Eased as the
@@ -242,7 +248,10 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
     vectors[i] = vec4f(u.look.xy * flow / average, facing);
-    textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, 0.0, 0.0, 0.0));
+    // Crowding is what the extinction would be at full Absorption, so that who glows
+    // does not depend on how clear the particles are.
+    let crowding = scene[i].w + (1.0 - u.bar.w) * density;
+    textureStore(matter_out, vec2i(gid.xy), vec4f(crowding, density, 0.0, 0.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -308,8 +317,8 @@ fn finish_pixel(pixel: vec2i, i: i32, fixed: vec4f) {
     // they are in. Over a second or so, because that is a loop: with no delay in
     // it, everyone would answer everyone else's light by strobing. Not at all
     // while paused, or the loop would go on without the simulation.
-    memory[i] = mix(memory[i], max(light.x, 0.0) + fixed.w, u.finish.z);
-    textureStore(light_out, pixel, vec4f(max(yc_to_rgb(light), vec3f(0.0)) + fixed.rgb, memory[i]));
+    memory[i].x = mix(memory[i].x, max(light.x, 0.0) + fixed.w, u.finish.z);
+    textureStore(light_out, pixel, vec4f(max(yc_to_rgb(light), vec3f(0.0)) + fixed.rgb, memory[i].x));
 }
 
 @compute @workgroup_size(8, 8)

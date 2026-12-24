@@ -113,9 +113,9 @@ interface Sized {
   readonly key: string;
   readonly solver: LightSolver;
   readonly deposits: GPUBuffer;
-  /** How bright each pixel has been lately: see `finish` in lightGrid.wgsl. */
+  /** How bright each pixel has been lately, and how full: see lightGrid.wgsl. */
   readonly memory: GPUBuffer;
-  /** The light, and the extinction it was solved with. */
+  /** The light, and how crowded and how dense with particles each pixel is. */
   readonly textures: readonly [GPUTexture, GPUTexture];
   readonly finish: GPUBindGroup;
   readonly air: GPUBindGroup;
@@ -535,7 +535,7 @@ export class LightView {
     });
     const memory = device.createBuffer({
       label: 'light-memory',
-      size: grid.width * grid.height * 4,
+      size: grid.width * grid.height * 8,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     const texture = (label: string): GPUTexture =>
@@ -568,6 +568,7 @@ export class LightView {
       air: this.group('light-air', pipelines.air, {
         0: { buffer: this.uniforms },
         1: views[0],
+        2: views[1],
         3: this.sampler,
       }),
       finishLit: null,
@@ -650,6 +651,7 @@ export class LightView {
         7: this.sampler,
         10: sized.views[1],
         11: field,
+        15: { buffer: sized.memory },
       }),
       sprites: this.group('light-sprites', pipelines.sprites, {
         0: uniforms,

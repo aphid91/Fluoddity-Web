@@ -11,6 +11,7 @@ import {
   lightSettingsDiffer,
   lightSettingsFrom,
   packLightUniforms,
+  particleExtinction,
   perSolve,
 } from './lightUniforms.ts';
 
@@ -98,6 +99,21 @@ test('solving more often leaves the averages lasting as long', () => {
   }
   // No afterglow is none, however often: every solve starts afresh.
   assert.equal(perSolve(1, 60), 1);
+});
+
+test('absorption leaves particles stopping at least what they give back', () => {
+  for (const bounce of [0, 0.3, 1]) {
+    // At 1, as before there was such a setting.
+    close(particleExtinction(1, bounce), 1);
+    for (const absorption of [0, 0.5, 4]) {
+      assert.ok(particleExtinction(absorption, bounce) >= bounce);
+    }
+  }
+  assert.equal(particleExtinction(0, 0), 0);
+  const settings = { ...INPUTS.settings, absorption: 0.5, bounce: 0.5, smoke: 0.25 };
+  const f32 = new Float32Array(packLightUniforms({ ...INPUTS, settings }));
+  close(f32[47], 0.75);
+  close(f32[51], 0.25);
 });
 
 test('a selected cohort pins moonlight', () => {

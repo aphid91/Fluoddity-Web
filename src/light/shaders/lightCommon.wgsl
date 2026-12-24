@@ -46,7 +46,9 @@ struct LightUniforms {
     // z: how much of a new solve's light is remembered, for Light Received
     // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
-    // rgb: the static lights, in colour and in brightness   w: reserved
+    // rgb: the static lights, in colour and in brightness
+    // bar.w: Absorption, as how much of a particle's shadow is really cast
+    // sun.w: Smoke, how far lit air shows only where there are particles
     bar        : vec4f,
     sun        : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms

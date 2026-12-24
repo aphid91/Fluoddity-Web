@@ -78,7 +78,7 @@ test('a wall blocks light where the overlay shows it as solid', () => {
   // Walls are the field's rg, trails its ba; and Shadows does not thin a wall.
   assert.match(grid, /let push = textureSampleLevel\(field_texture, light_sampler, uv, 0\.0\)\.rg;/);
   assert.match(grid, /let wall = wall_density\(push\);/);
-  assert.match(grid, /u\.medium\.x \+ sum\.w \* shadow \+ wall\)/);
+  assert.match(grid, /u\.medium\.x \+ sum\.w \* shadow \* u\.bar\.w \+ wall\)/);
 });
 
 test('the signals are in the order of the dropdown', () => {
@@ -134,6 +134,13 @@ test('light that goes on bouncing always dies away', () => {
   assert.ok(constant(grid, 'MAX_ALBEDO') * (4 / 3) < 1);
   // Eased along with the scene it is added to, or it would pile up in Afterglow.
   assert.match(grid, /MAX_ALBEDO \* u\.finish\.y \* u\.finish\.x \* matter \* light/);
+});
+
+test('absorption changes what particles stop, and nothing they give', () => {
+  assert.equal([...grid.matchAll(/u\.bar\.w/g)].length, 2);
+  assert.match(grid, /vec4f\(sum\.xyz \* shadow, u\.medium\.x \+/);
+  // Who glows by Crowding is as it would be at full Absorption.
+  assert.match(grid, /scene\[i\]\.w \+ \(1\.0 - u\.bar\.w\) \* density/);
 });
 
 test('a beam leaves each end of a step the way that end faces', () => {

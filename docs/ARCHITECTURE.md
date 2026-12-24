@@ -1588,8 +1588,19 @@ nothing about the light, and the sprites are sharp however coarse it is.
   which way they push.
 - **Tint** pulls every particle to one colour. At full, whatever other colour
   there is came from Hue Drag.
-- **Shadows** are particle density times size. **Haze** is a uniform density, and
-  never zero (see the torus below).
+- **Particles are a medium**, not obstacles: the grid holds a density, and the solve
+  is emission and extinction along rays through it, plus scattering if Bounce Light
+  is on. **Shadows** is that density (particles times size), and scales all three.
+  **Haze** is a uniform density, and never zero (see the torus below).
+- **Absorption** scales extinction alone, so light can get through a crowd without
+  its lamps dimming. Only the part that Bounce Light does not give back is scaled
+  (`particleExtinction`): were less stopped than is given back, bouncing light would
+  grow for ever. The Crowding signal reads what extinction would be at Absorption 1,
+  so who glows does not change with it. Low values are bright, as lamps in a crowd
+  no longer swallow each other's light: turn Light Strength down.
+- **Smoke** weighs Air Glow by the particles' density, eased as the scene is, through
+  `1 - exp(-depth)` so that no crowd outshines plain air. It is only about what is
+  seen, not about where light goes, and at 0 the density is not even sampled.
 - **Hue Drag: the trail field turns the hue of light crossing it**, by the line
   integral of the field along the ray. Light going the other way turns the other
   way. Trail strength varies tenfold between presets, so it is divided by its own
