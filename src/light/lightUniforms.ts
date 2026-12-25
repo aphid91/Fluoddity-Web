@@ -147,7 +147,7 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 848 bytes. What the lanes are is in lightCommon.wgsl.
+ * `LightUniforms` -- 864 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
@@ -162,9 +162,12 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
  *   finish     : vec4f      offset 160
  *   bar        : vec4f      offset 176
  *   sun        : vec4f      offset 192
- *   swatches   : vec4f[40]  offset 208
+ *   shift      : vec4f      offset 208
+ *   swatches   : vec4f[40]  offset 224
  */
-export const LIGHT_UNIFORM_SIZE = 208 + CAM_BRUSH_SWATCH_COUNT * 16;
+/** Where `shift` is, which is written again before every jittered solve. */
+export const LIGHT_SHIFT_OFFSET = 208;
+export const LIGHT_UNIFORM_SIZE = 224 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -243,6 +246,10 @@ export interface LightUniformInputs {
   readonly running: boolean;
   /** How many times the light is solved in this displayed frame. */
   readonly solves: number;
+  /** The grid's place in this solve and in the last: `shift` in lightCommon.wgsl. */
+  readonly shift: readonly [number, number, number, number];
+  /** Whether what is moved off one side of the grid comes in at the other. */
+  readonly comesRound: boolean;
 }
 
 export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
@@ -302,6 +309,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   );
   f32.set(rgbOf(settings.barColor).map((v) => v * FULL_BAR * settings.bar), 44);
   f32.set(rgbOf(settings.sunColor).map((v) => v * settings.sun), 48);
-  writeSwatches(f32, 52, inputs.swatches);
+  f32[47] = inputs.comesRound ? 1 : 0;
+  f32.set(inputs.shift, LIGHT_SHIFT_OFFSET / 4);
+  writeSwatches(f32, 56, inputs.swatches);
   return buffer;
 }

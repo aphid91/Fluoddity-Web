@@ -19,12 +19,15 @@
 @group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
 
+/// The solve is done by now, so this is where it had the grid.
+fn on_light(uv: vec2f) -> vec2f { return uv + u.shift.xy / vec2f(u.grid.xy); }
+
 @fragment
 fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
     let uv = screen_ndc_to_canvas_uv(in.uv * 2.0 - 1.0, u.canvas_res.xy, u.canvas_res.zw,
                                      u.camera.xy, u.camera.z);
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-    let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
+    let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     return vec4f(u.light.y * light, 1.0);
 }
 
@@ -46,7 +49,7 @@ fn vs_sprite(@builtin(vertex_index) vertex_id: u32,
     let own = particle_color(e, u.grid.w, entry);
     let glow = particle_glow(e, instance_id);
     let uv = world_to_uv(e_pos(e), u.canvas_res.xy);
-    let light = textureSampleLevel(light_texture, light_sampler, uv, 0.0).rgb;
+    let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     // A lamp shows its own colour. Matter shows the light it catches, and by
     // default is half white, so that light which has been turned to another hue
     // still shows as that hue on whatever it lands on.

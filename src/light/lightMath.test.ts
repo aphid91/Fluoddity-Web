@@ -18,6 +18,7 @@ import {
   rayCount,
   resolutionFor,
   stepLengths,
+  jitters,
 } from './lightMath.ts';
 
 const near = (actual: number, expected: number, tolerance: number, what: string): void =>
@@ -119,6 +120,20 @@ test('the cone table is exactly as long as its offsets say, and symmetric', () =
     for (let rise = 1; rise <= length; rise++) {
       const at = coneOffset(length) + length;
       near(cones[at + rise]!, cones[at - rise]!, 1e-6, `length ${length} rise ${rise}`);
+    }
+  }
+});
+
+test('jitter covers the pixel evenly and leaves the light where it was', () => {
+  assert.deepEqual(jitters(1), [[0, 0]]);
+  for (const count of [2, 7, 16, 64, 240]) {
+    const places = jitters(count);
+    for (const k of [0, 1] as const) {
+      const sorted = places.map((p) => p[k]).sort((a, b) => a - b);
+      assert.ok(Math.abs(sorted.reduce((a, b) => a + b, 0)) < 1e-9, String(count));
+      assert.ok(sorted.at(-1)! < 1 && sorted[0]! > -1, 'no further than a pixel');
+      const gap = Math.max(...sorted.slice(1).map((v, i) => v - sorted[i]!));
+      if (count > 2) assert.ok(gap < 4 / count, `${count}: a gap of ${gap}`);
     }
   }
 });

@@ -48,6 +48,13 @@
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
 @group(0) @binding(17) var<storage, read> outside_result : array<vec2f>;
 
+/// Everything here that reads light reads the last solve's.
+fn on_light(uv: vec2f) -> vec2f { return uv + u.shift.zw / vec2f(u.grid.xy); }
+/// The place in the world that the middle of a pixel is at.
+fn pixel_uv(pixel: vec2u) -> vec2f {
+    return (vec2f(pixel) + 0.5 - u.shift.xy) / vec2f(u.grid.xy);
+}
+
 const DEPOSITS : i32 = 6;
 // 2^10 counts per particle, more or less: a pixel can hold a couple of million
 // before it wraps.
@@ -89,8 +96,12 @@ fn survey(@builtin(global_invocation_id) gid: vec3u) {
 /// Where a particle falls between the four pixels around it.
 struct Place { corner : vec2f, f : vec2f, }
 fn grid_place(e: Entity) -> Place {
-    let at = world_to_uv(e_pos(e), u.canvas_res.xy) * vec2f(u.grid.xy) - 0.5;
+    let at = world_to_uv(e_pos(e), u.canvas_res.xy) * vec2f(u.grid.xy) - 0.5 + u.shift.xy;
     return Place(floor(at), fract(at));
+}
+/// A pixel round the back of a Wrap world, if the grid is moved over its seam.
+fn come_round(pixel: vec2i) -> vec2i {
+    return select(pixel, (pixel + u.grid.xy) % u.grid.xy, u.bar.w != 0.0);
 }
 fn corner_share(at: Place, o: vec2f) -> f32 {
     return mix(1.0 - at.f.x, at.f.x, o.x) * mix(1.0 - at.f.y, at.f.y, o.y);
@@ -128,7 +139,7 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
     // grid slides rather than hops.
     for (var k = 0u; k < 4u; k++) {
         let o = strip_corner(k);
-        let pixel = vec2i(at.corner + o);
+        let pixel = come_round(vec2i(at.corner + o));
         if (any(pixel < vec2i(0)) || any(pixel >= u.grid.xy)) { continue; }
         let w = corner_share(at, o) * bulk;
         let i = DEPOSITS * (pixel.y * u.grid.x + pixel.x);
@@ -195,7 +206,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     // Light and shadow come from the same matter: a pixel's source colour is its
     // glow averaged over everything in it that stops light, haze included.
     let shadow = shadow_scale();
-    let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
+    let uv = pixel_uv(gid.xy);
     let push = textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg;
     let wall = wall_density(push);
     var now = vec4f(sum.xyz * shadow, u.medium.x + sum.w * shadow + wall);
@@ -267,7 +278,7 @@ fn colors(@builtin(global_invocation_id) gid: vec3u) {
     let color = mix(vec3f(1.0), particle_color(e, u.grid.w, entry), u.matter.z);
     for (var k = 0u; k < 4u; k++) {
         let o = strip_corner(k);
-        let pixel = vec2i(at.corner + o);
+        let pixel = come_round(vec2i(at.corner + o));
         if (any(pixel < vec2i(0)) || any(pixel >= u.grid.xy)) { continue; }
         let share = vec3i(color * corner_share(at, o) * deposit_bulk(e));
         let i = 3 * (pixel.y * u.grid.x + pixel.x);
@@ -284,11 +295,11 @@ fn bounce(@builtin(global_invocation_id) gid: vec3u) {
     let sum = vec3f(f32(atomicExchange(&bodies[3 * i], 0)),
                     f32(atomicExchange(&bodies[3 * i + 1], 0)),
                     f32(atomicExchange(&bodies[3 * i + 2], 0))) / DEPOSIT_SCALE;
-    let uv = (vec2f(gid.xy) + 0.5) / vec2f(u.grid.xy);
+    let uv = pixel_uv(gid.xy);
     // Walls are white. Haze gives back nothing, or it would fill every shadow.
     let wall = wall_density(textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg);
     let matter = sum * shadow_scale() + wall;
-    let light = textureLoad(light_texture, vec2i(gid.xy), 0).rgb;
+    let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     // Taken up as slowly as the rest of the scene is, which it is eased along with
     // from here on. `resolve` has already divided by the extinction.
     let given = rgb_to_yc(MAX_ALBEDO * u.finish.y * u.finish.x * matter * light)

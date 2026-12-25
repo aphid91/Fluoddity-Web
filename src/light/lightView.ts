@@ -31,9 +31,10 @@ import { timestampWrites } from '../gpu/passTimer.ts';
 import { compileModule } from '../gpu/shaderModule.ts';
 import { worldHalfExtent } from '../particleSystem/coords.ts';
 import type { CameraFrame } from '../camera/camera.ts';
-import { type LightGrid, autoResolution, gridFor, resolutionFor } from './lightMath.ts';
+import { type LightGrid, autoResolution, gridFor, jitters, resolutionFor } from './lightMath.ts';
 import { LightSolver, type SolverPipelines, createSolverPipelines } from './lightSolver.ts';
 import {
+  LIGHT_SHIFT_OFFSET,
   LIGHT_UNIFORM_SIZE,
   type LightSettings,
   packLightUniforms,
@@ -54,6 +55,8 @@ export interface LightFrame {
   readonly running: boolean;
   /** Solve the light for every motion-blur sample, not just the frame's first. */
   readonly perSample: boolean;
+  /** ... each with the grid in a different place, to smooth it out: see `jitters`. */
+  readonly jitter: boolean;
   /**
    * Whether the world has started over in this frame, before anything is drawn.
    * Light from before it did would be light from a world that no longer exists.
@@ -142,6 +145,8 @@ interface Bound {
   bounce: { readonly colors: GPUBindGroup; readonly bounce: GPUBindGroup } | null;
 }
 
+/** One `shift`, in bytes. */
+const SHIFT_SIZE = 16;
 /** `STATS_WORDS` in lightCommon.wgsl, in bytes. */
 const STATS_SIZE = 516 * 4;
 /** `RANK_WORDS`, likewise. */
@@ -171,9 +176,14 @@ export class LightView {
   private sized: Sized | null = null;
   private bound: Bound | null = null;
   private solved = false;
+  /** `shift` for each of a jittered frame's solves, and how many are left to come. */
+  private shifts: GPUBuffer | null = null;
+  private solves = 0;
+  private solvesDone = 0;
+  /** Where the grid was in the latest solve. */
+  private lastShift: readonly [number, number] = [0, 0];
   /** Whether the next solve has to start without a past: see `forget`. */
   private forgetting = false;
-  /** Turns the static lights have made by themselves, likewise. */
   /** Whether this frame has static lights, and Bounce Light. */
   private lit: LitPipelines | null = null;
   private bouncing: BouncePipelines | null = null;
@@ -230,6 +240,7 @@ export class LightView {
     samples: number,
   ): boolean {
     this.solved = false;
+    this.solves = 0;
     const light = frame.light;
     if (light === undefined) return false;
     this.loading ??= this.load();
@@ -243,6 +254,10 @@ export class LightView {
     sized.solver.setFrame(light.wraps && this.lit === null);
     this.bouncing = light.settings.bounce > 0 ? this.lazyBounce.get() : null;
 
+    const solves = light.perSample ? samples : 1;
+    const jittered = light.jitter && solves > 1;
+    const shift = jittered ? this.prepareShifts(solves) : ([0, 0, ...this.lastShift] as const);
+    this.lastShift = jittered ? this.lastShift : [0, 0];
     this.device.queue.writeBuffer(
       this.uniforms,
       0,
@@ -255,10 +270,38 @@ export class LightView {
         swatches: frame.swatchColors ?? [],
         settings: light.settings,
         running: light.running,
-        solves: light.perSample ? samples : 1,
+        solves,
+        shift,
+        comesRound: jittered && light.wraps && this.lit === null,
       }),
     );
     return true;
+  }
+
+  /**
+   * Lay out where each of this frame's solves has the grid. In a buffer of their
+   * own, to be copied in one by one: they all go in one submission, which a write
+   * to the uniforms cannot get into the middle of.
+   */
+  private prepareShifts(solves: number): readonly [number, number, number, number] {
+    const size = solves * SHIFT_SIZE;
+    if (this.shifts === null || this.shifts.size < size) {
+      this.shifts?.destroy();
+      this.shifts = this.device.createBuffer({
+        label: 'light-shifts',
+        size,
+        usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+      });
+    }
+    const table = new Float32Array(solves * 4);
+    jitters(solves).forEach((place, i) => {
+      table.set([...place, ...this.lastShift], i * 4);
+      this.lastShift = place;
+    });
+    this.device.queue.writeBuffer(this.shifts, 0, table);
+    this.solves = solves;
+    this.solvesDone = 0;
+    return [table[0]!, table[1]!, table[2]!, table[3]!];
   }
 
   /** Whether there are static lights, which the solver has to know. */
@@ -297,6 +340,12 @@ export class LightView {
       this.forgetting = false;
     }
     if (!this.solved || frame.light.perSample) {
+      if (this.shifts !== null && this.solvesDone < this.solves) {
+        const from = this.solvesDone++ * SHIFT_SIZE;
+        encoder.copyBufferToBuffer(
+          this.shifts, from, this.uniforms, LIGHT_SHIFT_OFFSET, SHIFT_SIZE,
+        );
+      }
       this.solve(encoder, pipelines, bound, groups, frame.entityCount);
       this.solved = true;
     }
@@ -688,6 +737,7 @@ export class LightView {
     this.destroyed = true;
     this.releaseSized();
     this.uniforms.destroy();
+    this.shifts?.destroy();
     this.stats.destroy();
     this.ranks.destroy();
   }

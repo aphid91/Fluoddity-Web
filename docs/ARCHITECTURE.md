@@ -1675,6 +1675,19 @@ Every Sample**, in the Recording Controls, solves it for each blur sample instea
 The per-frame rates (Afterglow, the ranks, `memory`) are then spread over the
 frame's solves by `perSolve`, so they last as long in the video either way.
 
+**Jitter Light Grid**, on unless unticked, then moves the grid by a fraction of a pixel
+for each of those solves (`jitters`). A lamp smaller than a pixel lights the four around
+it, so its halo changed shape as it crossed the grid: by a quarter of its peak, against
+about 1% averaged over 8 places (6% with the default Afterglow, whose memory is on the grid). The halo is up to a pixel softer for it, and the
+solver's eight shortest directions are as they were. Notes:
+
+- `shift` says where the grid is now and where the last solve had it, because Light
+  Received, Crowding and Bounce Light read the last solve. Everything goes between
+  world and grid through `on_light`, `pixel_uv` and `grid_place`.
+- All the solves are in one submission, so each copies its shift into the uniforms.
+- The places average to zero, or Afterglow would leave the light beside its lamps.
+- With the shift at zero the picture is bit for bit what it was without any of this.
+
 ### Presets
 
 A preset is every `light*` preference, by prefix, so a new setting joins without

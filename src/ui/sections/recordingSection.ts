@@ -389,6 +389,21 @@ export function buildRecordingSection(
     settings = withLightPerSample(settings, ev.value);
     persist();
   });
+  const jitterProxy = { value: settings.lightJitter };
+  const jitterBlade = folder.addBinding(jitterProxy, 'value', { label: 'Jitter Light Grid' });
+  (jitterBlade.element as HTMLElement).dataset['setting'] = 'recording.lightJitter';
+  ctx.tooltip.attach(jitterBlade.element as HTMLElement, {
+    title: 'Jitter Light Grid',
+    body:
+      '(Light View) Moves the grid the light is worked out on by a fraction of a cell ' +
+      'for every blur sample, so that small lamps have smooth, steady halos. Takes no ' +
+      'longer. Works best with 8 or more Blur Samples',
+  });
+  jitterBlade.on('change', (ev) => {
+    if (ctx.isRefreshing()) return;
+    settings = { ...settings, lightJitter: ev.value };
+    persist();
+  });
 
   // --- the summary line, the button, and the progress readout --------------
   // Plain DOM rather than a Tweakpane monitor: this is a sentence that changes,
@@ -609,6 +624,8 @@ export function buildRecordingSection(
 
       const lit = s.camMode === 'light';
       if (lightBlade.hidden !== !lit) lightBlade.hidden = !lit;
+      const jitterable = lit && settings.lightPerSample;
+      if (jitterBlade.hidden === jitterable) jitterBlade.hidden = !jitterable;
 
       // The live physics frame. Per frame BY NECESSITY rather than by choice:
       // this is the one readout here whose left-hand number changes without any

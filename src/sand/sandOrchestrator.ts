@@ -1746,6 +1746,7 @@ export class SandOrchestrator {
         field: this.field.view(),
         running: !this._paused,
         perSample: false,
+        jitter: false,
         fresh: restored,
       },
     };

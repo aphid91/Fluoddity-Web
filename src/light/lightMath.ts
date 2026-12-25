@@ -41,6 +41,25 @@ export function gridFor(resolution: number, aspect: number): LightGrid {
 }
 
 /**
+ * Where to put the grid for each of `count` solves that will be averaged, in pixels
+ * of it either way.
+ *
+ * A lamp smaller than a pixel lights the four pixels around it, so its halo changes
+ * shape as it crosses the grid. Averaged over solves with the grid in different
+ * places, it does not. The places are Martin Roberts' R2 sequence, which covers the
+ * pixel evenly for any count; and they average to zero, or the light would lie beside
+ * its lamps. The same ones every frame, so that nothing flickers. It starts from the middle, because after a
+ * reset the first solve is taken up whole and Afterglow remembers it.
+ */
+export function jitters(count: number): readonly (readonly [number, number])[] {
+  const places = Array.from({ length: count }, (_, i) =>
+    [0.7548776662466927, 0.5698402909980532].map((step) => (0.5 + step * i) % 1),
+  );
+  const middle = [0, 1].map((k) => places.reduce((sum, p) => sum + p[k]!, 0) / count);
+  return places.map((p) => [p[0]! - middle[0]!, p[1]! - middle[1]!] as const);
+}
+
+/**
  * The resolution a Light Quality choice asks for, or null for Auto. In step
  * with `DROPDOWN_MODES.lightQuality` in ui/settingsSpec.ts; a test holds them so.
  */

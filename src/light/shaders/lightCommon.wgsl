@@ -46,9 +46,14 @@ struct LightUniforms {
     // z: how much of a new solve's light is remembered, for Light Received
     // w: Headlights, as the length of `facing` in lightSolve.wgsl, signed
     finish     : vec4f,
-    // rgb: the static lights, in colour and in brightness   w: reserved
+    // rgb: the static lights, in colour and in brightness   bar.w: 1 when a
+    // deposit off one side of the grid belongs on the other
     bar        : vec4f,
     sun        : vec4f,
+    // How far the grid is moved against the world, in pixels of it. xy: in this
+    // solve   zw: in the last one, whose light is still being read. See `jitters`
+    // in lightMath.ts.
+    shift      : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }
 
@@ -90,7 +95,8 @@ fn particle_color(e: Entity, mode: i32, entry: vec4f) -> vec3f {
 // spread evenly to begin with, or are places, where even spacing is the point.
 //
 // The including file declares what this reads: `ranks`, `canvas_texture`,
-// `light_texture`, `matter_texture`, `light_sampler`.
+// `light_texture`, `matter_texture`, `light_sampler`, and `on_light`: where in
+// those two a place in the world is.
 // ---------------------------------------------------------------------------
 
 // In step with `DROPDOWN_MODES.lightSignal`.
@@ -168,10 +174,10 @@ fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
             return octaves(length(flow) / CANVAS_VALUE_SCALE, -20.0);
         }
         case SIGNAL_CROWDING: {
-            return octaves(textureSampleLevel(matter_texture, light_sampler, uv, 0.0).x, -3.0);
+            return octaves(textureSampleLevel(matter_texture, light_sampler, on_light(uv), 0.0).x, -3.0);
         }
         case SIGNAL_LIGHT: {
-            return octaves(textureSampleLevel(light_texture, light_sampler, uv, 0.0).a, -14.0);
+            return octaves(textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).a, -14.0);
         }
         case SIGNAL_RADIUS: {
             let half_extent = world_half_extent_from_res(u.canvas_res.xy);

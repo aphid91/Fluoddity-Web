@@ -193,6 +193,8 @@ export interface RecordingSettings {
    * per recorded frame. Means nothing in the other views.
    */
   readonly lightPerSample: boolean;
+  /** ... with the light's grid in a different place each time, to smooth it out. */
+  readonly lightJitter: boolean;
   /** Record the project's script being played, rather than the live app. */
   readonly followScript: boolean;
   /** ... at this many of its steps for each it was recorded with. */
@@ -223,6 +225,8 @@ export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = Object.freeze({
   motionBlurSamples: 60,
   // Off: it multiplies the cost of the light by the sample count.
   lightPerSample: false,
+  // On: with the light solved for every sample anyway, it is next to free.
+  lightJitter: true,
   followScript: false,
   scriptSpeed: 1,
 });
@@ -690,6 +694,7 @@ export function loadRecordingSettings(
     physicsSteps,
     motionBlurSamples,
     lightPerSample: stored['lightPerSample'] === true,
+    lightJitter: stored['lightJitter'] !== false,
     followScript: stored['followScript'] === true,
     scriptSpeed: scriptSpeedFrom(stored['scriptSpeed']),
   });
