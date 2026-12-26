@@ -1608,6 +1608,31 @@ nothing about the light, and the sprites are sharp however coarse it is.
   the two together have to stay below one or the light would grow for ever. Haze
   gives nothing back, or it would wash out every shadow.
 
+### Trail Fog
+
+The trail field as a medium of fine needles, in the same solve as everything else.
+
+- **Needles have a width that depends on where you look from.** Light along the unit
+  vector d meets `1 - grain * cos(2a)` of them, a being its angle to the trail
+  (`across_needles`). It averages 1, so Fog Grain moves light about without thickening
+  the fog. At full grain a lamp in a radial field gives over twice the light a ring
+  away that it does in a vortex.
+- **It must be the same for d and -d**, since a ray has one transmittance for both ways.
+  Check it as reciprocity: light at B from a lamp at A is light at A from one at B.
+  That holds to 0.1%, in random fog, Wrap world or not.
+- **It is also how brightly the fog shows from above**: a needle catches light from the
+  side, as a hair does. Only `gather` knows where light comes from, so that is worked
+  out there, in the lane of `result` that was spare, and `finish_fog` makes a texture
+  of it for the air to add.
+- **Near a lamp there are eight directions**, so between them the grain is blurred, by
+  about a third at worst.
+- **It gives no light back to the solve.** Needles that sent light on another way would
+  need the directions it came from kept to the next solve.
+- Thickness is in average trails, as Hue Drag is, and levels off at ten. Four looks a
+  pixel, or trails finer than the grid leave gaps. It is left out of Crowding.
+- **Off means free**: `FOG` is a pipeline constant like `OUTSIDE`, and the solve is the
+  same to the bit. On, it took 6% longer in software rendering.
+
 ### The Bar and the Sun
 
 Two lights that are not particles and shine in from outside the world. The solve

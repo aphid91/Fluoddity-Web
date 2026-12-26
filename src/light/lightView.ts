@@ -38,6 +38,7 @@ import {
   LIGHT_UNIFORM_SIZE,
   type LightSettings,
   packLightUniforms,
+  trailUniforms,
 } from './lightUniforms.ts';
 
 import gridSource from './shaders/lightGrid.wgsl';
@@ -76,11 +77,18 @@ interface Pipelines {
   /** For the pipelines below, which are built from it later. */
   readonly grid: GPUShaderModule;
   readonly solve: GPUShaderModule;
+  readonly view: GPUShaderModule;
 }
 
-interface LitPipelines {
+/** What replaces the solve and what follows it while a feature that is in them is on. */
+interface Variant {
+  /** With static lights, and with Trail Fog. */
+  readonly lit: boolean;
+  readonly fog: boolean;
   readonly solver: SolverPipelines;
   readonly finish: GPUComputePipeline;
+  /** The air with fog in it, or null without. */
+  readonly air: GPURenderPipeline | null;
 }
 interface BouncePipelines {
   readonly colors: GPUComputePipeline;
@@ -123,9 +131,15 @@ interface Sized {
   readonly finish: GPUBindGroup;
   readonly air: GPUBindGroup;
   readonly views: readonly [GPUTextureView, GPUTextureView];
-  /** Null until a static light has been on, and Bounce Light. */
-  finishLit: GPUBindGroup | null;
+  /** The groups of each `Variant` that has been on; then what Trail Fog draws in, and Bounce Light. */
+  readonly variants: Map<Variant, VariantGroups>;
+  fog: GPUTexture | null;
   bodies: GPUBuffer | null;
+}
+
+interface VariantGroups {
+  readonly finish: GPUBindGroup;
+  readonly air: GPUBindGroup | null;
 }
 
 /** The groups that read the canvas, of which there are two: `Camera.canvasGroups`. */
@@ -184,10 +198,12 @@ export class LightView {
   private lastShift: readonly [number, number] = [0, 0];
   /** Whether the next solve has to start without a past: see `forget`. */
   private forgetting = false;
-  /** Whether this frame has static lights, and Bounce Light. */
-  private lit: LitPipelines | null = null;
+  /** What this frame has static lights or fog with, if it has; and Bounce Light. */
+  private variant: Variant | null = null;
   private bouncing: BouncePipelines | null = null;
-  private readonly lazyLit = new Lazy('Static light', () => this.loadLit());
+  private readonly lazyLit = new Lazy('Static light', () => this.loadVariant(true, false));
+  private readonly lazyFog = new Lazy('Trail Fog', () => this.loadVariant(false, true));
+  private readonly lazyLitFog = new Lazy('Trail Fog', () => this.loadVariant(true, true));
   private readonly lazyBounce = new Lazy('Bounce Light', () => this.loadBounce());
   private destroyed = false;
 
@@ -250,8 +266,12 @@ export class LightView {
     const resolution = resolutionFor(light.settings.quality) ?? this.autoResolution;
     const sized = this.size(this.pipelines, gridFor(resolution, aspect), frame.canvasSize);
     this.bind(sized, frame.entities, light.field);
-    this.prepareLit(sized, light.settings);
-    sized.solver.setFrame(light.wraps && this.lit === null);
+    this.prepareVariant(sized, light.settings);
+    const wraps = light.wraps && this.variant?.lit !== true;
+    sized.solver.setFrame(
+      wraps,
+      trailUniforms(light.settings, sized.solver.grid, frame.canvasSize),
+    );
     this.bouncing = light.settings.bounce > 0 ? this.lazyBounce.get() : null;
 
     const solves = light.perSample ? samples : 1;
@@ -272,7 +292,7 @@ export class LightView {
         running: light.running,
         solves,
         shift,
-        comesRound: jittered && light.wraps && this.lit === null,
+        comesRound: jittered && wraps,
       }),
     );
     return true;
@@ -304,12 +324,19 @@ export class LightView {
     return [table[0]!, table[1]!, table[2]!, table[3]!];
   }
 
-  /** Whether there are static lights, which the solver has to know. */
-  private prepareLit(sized: Sized, s: LightSettings): void {
-    this.lit = s.bar > 0 || s.sun > 0 ? this.lazyLit.get() : null;
+  /** Static lights and fog are in the solve itself, which has to be one with them. */
+  private prepareVariant(sized: Sized, s: LightSettings): void {
+    const lit = s.bar > 0 || s.sun > 0;
+    const fog = s.fog > 0;
+    // While one with both is still compiling, one with either will do.
+    const variant =
+      (lit && fog ? this.lazyLitFog.get() : null) ??
+      (lit ? this.lazyLit.get() : null) ??
+      (fog ? this.lazyFog.get() : null);
+    this.variant = variant;
     sized.solver.usePipelines(
-      this.lit?.solver ?? this.pipelines!.solver,
-      this.lit === null
+      variant?.solver ?? this.pipelines!.solver,
+      variant?.lit !== true
         ? null
         : {
             barTurn: s.barAngle / 360,
@@ -318,14 +345,44 @@ export class LightView {
             sunSpread: (s.sunSoftness * Math.PI) / 180,
           },
     );
-    if (this.lit === null) return;
-    sized.finishLit ??= this.group('light-finish-lit', this.lit.finish, {
+  }
+
+  private variantGroups(sized: Sized, variant: Variant): VariantGroups {
+    const known = sized.variants.get(variant);
+    if (known !== undefined) return known;
+    const { width, height } = sized.solver.grid;
+    sized.fog ??= this.device.createTexture({
+      label: 'light-fog',
+      size: [width, height],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const fog = sized.fog.createView();
+    const finish: Record<number, GPUBindingResource> = {
       0: { buffer: this.uniforms },
       8: { buffer: sized.solver.result },
       9: sized.views[0],
       15: { buffer: sized.memory },
-      17: { buffer: sized.solver.outsideResult },
-    });
+    };
+    if (variant.lit) finish[17] = { buffer: sized.solver.outsideResult };
+    if (variant.fog) {
+      finish[5] = { buffer: sized.solver.vectors };
+      finish[18] = fog;
+    }
+    const groups = {
+      finish: this.group('light-finish', variant.finish, finish),
+      air:
+        variant.air === null
+          ? null
+          : this.group('light-air', variant.air, {
+              0: { buffer: this.uniforms },
+              1: sized.views[0],
+              3: this.sampler,
+              7: fog,
+            }),
+    };
+    sized.variants.set(variant, groups);
+    return groups;
   }
 
   /** Draw one sample. Only after a `prepare` that returned true. */
@@ -362,8 +419,9 @@ export class LightView {
         },
       ],
     });
-    pass.setPipeline(pipelines.air);
-    pass.setBindGroup(0, sized.air);
+    const foggy = this.variant?.air ?? null;
+    pass.setPipeline(foggy ?? pipelines.air);
+    pass.setBindGroup(0, foggy === null ? sized.air : this.variantGroups(sized, this.variant!).air!);
     pass.draw(4);
     pass.setPipeline(pipelines.sprites);
     pass.setBindGroup(0, groups.sprites);
@@ -396,7 +454,7 @@ export class LightView {
     entityCount: number,
   ): void {
     const { sized } = bound;
-    const { lit, bouncing } = this;
+    const { variant, bouncing } = this;
     const bounce = bouncing === null ? null : this.bounceGroups(bouncing, bound);
     const { width, height } = sized.solver.grid;
     const across = Math.ceil(width / PIXEL_WORKGROUP);
@@ -436,8 +494,8 @@ export class LightView {
       label: 'light-finish',
       timestampWrites: timestampWrites('light-finish'),
     });
-    finish.setPipeline(lit?.finish ?? pipelines.finish);
-    finish.setBindGroup(0, lit === null ? sized.finish : sized.finishLit!);
+    finish.setPipeline(variant?.finish ?? pipelines.finish);
+    finish.setBindGroup(0, variant === null ? sized.finish : this.variantGroups(sized, variant).finish);
     finish.dispatchWorkgroups(across, down);
     finish.end();
   }
@@ -458,26 +516,12 @@ export class LightView {
       if (grid === null || solve === null || view === null) return;
 
       const compute = (entryPoint: string) => this.gridPipeline(grid, entryPoint);
-      const draw = (
-        vertex: string,
-        fragment: string,
-        blend?: GPUBlendState,
-      ): Promise<GPURenderPipeline> =>
-        device.createRenderPipelineAsync({
-          label: `light-${fragment}`,
-          layout: 'auto',
-          vertex: { module: view, entryPoint: vertex },
-          fragment: {
-            module: view,
-            entryPoint: fragment,
-            targets: [{ format: HDR_FORMAT, ...(blend === undefined ? {} : { blend }) }],
-          },
-          primitive: { topology: 'triangle-strip', cullMode: 'none' },
-        });
+      const draw = (vertex: string, fragment: string, blend?: GPUBlendState) =>
+        this.drawPipeline(view, vertex, fragment, blend);
       const add = { srcFactor: 'one', dstFactor: 'one', operation: 'add' } as const;
 
       const [solver, survey, splat, measure, resolve, finish, air, sprites] = await Promise.all([
-        createSolverPipelines(device, solve, false),
+        createSolverPipelines(device, solve, false, false),
         compute('survey'),
         compute('splat'),
         compute('measure'),
@@ -488,7 +532,7 @@ export class LightView {
       ]);
       await this.probe(solver);
       if (this.destroyed) return;
-      this.pipelines = { solver, survey, splat, measure, resolve, finish, air, sprites, grid, solve };
+      this.pipelines = { solver, survey, splat, measure, resolve, finish, air, sprites, grid, solve, view };
     } catch (err) {
       console.error(`Light view is unavailable: ${String(err)}`);
     }
@@ -502,14 +546,34 @@ export class LightView {
     });
   }
 
-  /** These two are only asked for once `pipelines` is there. */
-  private async loadLit(): Promise<LitPipelines> {
-    const { grid, solve } = this.pipelines!;
-    const [solver, finish] = await Promise.all([
-      createSolverPipelines(this.device, solve, true),
-      this.gridPipeline(grid, 'finish_lit'),
+  private drawPipeline(
+    module: GPUShaderModule,
+    vertex: string,
+    fragment: string,
+    blend?: GPUBlendState,
+  ): Promise<GPURenderPipeline> {
+    return this.device.createRenderPipelineAsync({
+      label: `light-${fragment}`,
+      layout: 'auto',
+      vertex: { module, entryPoint: vertex },
+      fragment: {
+        module,
+        entryPoint: fragment,
+        targets: [{ format: HDR_FORMAT, ...(blend === undefined ? {} : { blend }) }],
+      },
+      primitive: { topology: 'triangle-strip', cullMode: 'none' },
+    });
+  }
+
+  /** These are only asked for once `pipelines` is there. */
+  private async loadVariant(lit: boolean, fog: boolean): Promise<Variant> {
+    const { grid, solve, view } = this.pipelines!;
+    const [solver, finish, air] = await Promise.all([
+      createSolverPipelines(this.device, solve, lit, fog),
+      this.gridPipeline(grid, `finish${lit ? '_lit' : ''}${fog ? '_fog' : ''}`),
+      fog ? this.drawPipeline(view, 'fullscreen_vs', 'fs_air_fog') : null,
     ]);
-    return { solver, finish };
+    return { lit, fog, solver, finish, air };
   }
 
   private async loadBounce(): Promise<BouncePipelines> {
@@ -602,7 +666,8 @@ export class LightView {
         1: views[0],
         3: this.sampler,
       }),
-      finishLit: null,
+      variants: new Map(),
+      fog: null,
       bodies: null,
     };
     return this.sized;
@@ -728,6 +793,7 @@ export class LightView {
     this.sized.deposits.destroy();
     this.sized.memory.destroy();
     this.sized.bodies?.destroy();
+    this.sized.fog?.destroy();
     for (const texture of this.sized.textures) texture.destroy();
     this.sized = null;
     this.bound = null;

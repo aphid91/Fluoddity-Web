@@ -35,7 +35,7 @@ const RAY_BYTES = {
   outside: { kept: 16, other: 12, arriving: 20 },
 } as const;
 const PARAMS_SIZE = 48;
-const FRAME_SIZE = 16;
+const FRAME_SIZE = 32;
 
 const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
@@ -48,6 +48,8 @@ export async function createSolverPipelines(
   module: GPUShaderModule,
   /** Whether for solving with static lights: `OUTSIDE` in the shader. */
   outside: boolean,
+  /** Whether trails are a fog: `FOG`. */
+  fog: boolean,
 ): Promise<SolverPipelines> {
   const layouts = {
     up: layoutFor(device, 'up', [0, 1, 5, 6, 12], [7, 8], [2, 3]),
@@ -60,7 +62,7 @@ export async function createSolverPipelines(
       device.createComputePipelineAsync({
         label: `light-${entryPoint}`,
         layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[entryPoint]] }),
-        compute: { module, entryPoint, constants: { OUTSIDE: outside ? 1 : 0 } },
+        compute: { module, entryPoint, constants: { OUTSIDE: outside ? 1 : 0, FOG: fog ? 1 : 0 } },
       }),
     ),
   );
@@ -103,11 +105,11 @@ export class LightSolver {
   readonly grid: LightGrid;
   /** Per pixel: source colour as (Y, C), and extinction per world unit. */
   readonly scene: GPUBuffer;
-  /** Per pixel: radians of hue per pixel step in x and in y, then which way it shines. */
+  /** Per pixel: the trail field, in average trails, then which way it shines. */
   readonly vectors: GPUBuffer;
-  /** Per pixel: fluence, as (Y, C). */
+  /** Per pixel: fluence, as (Y, C), then how brightly fog shows it. */
   readonly result: GPUBuffer;
-  /** Per pixel: fluence of the Bar, and of the Sun, while there are any. */
+  /** Per pixel: fluence of the Bar and of the Sun, then as fog shows them. */
   readonly outsideResult: GPUBuffer;
 
   private readonly device: GPUDevice;
@@ -146,10 +148,10 @@ export class LightSolver {
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
     this.vectors = make('vectors', pixels * 16, STORAGE | COPY_DST);
     this.result = make('result', pixels * 16, STORAGE | COPY_SRC);
-    this.outsideResult = make('outside-result', pixels * 8);
+    this.outsideResult = make('outside-result', pixels * 16);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     this.buildRays(false);
-    this.setFrame(false);
+    this.setFrame(false, [0, 0, 0, 0]);
   }
 
   /**
@@ -288,11 +290,15 @@ export class LightSolver {
 
   }
 
-  /** Whether light leaving one edge comes back at the other. Before the encoder opens. */
-  setFrame(wrap: boolean): void {
+  /**
+   * Whether light leaving one edge comes back at the other, and `trailUniforms`.
+   * Before the encoder opens.
+   */
+  setFrame(wrap: boolean, trail: readonly number[]): void {
     this.wrap = wrap;
     const data = new ArrayBuffer(FRAME_SIZE);
     new Int32Array(data)[0] = wrap ? 1 : 0;
+    new Float32Array(data).set(trail, 4);
     this.device.queue.writeBuffer(this.frameUniforms, 0, data);
   }
 

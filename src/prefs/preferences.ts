@@ -168,6 +168,10 @@ export interface Preferences {
   readonly lightShadows: number;
   /** How much of the last frame's lamps and shadows linger into this one. */
   readonly lightAfterglow: number;
+  /** Trails as a medium: how thick, which way its needles lie, how brightly it shows. */
+  readonly lightFog: number;
+  readonly lightFogGrain: number;
+  readonly lightFogGlow: number;
   /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
   readonly lightQuality: number;
   /** How far the trail field turns the hue of light crossing it. Signed. */
@@ -525,6 +529,9 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightHaze: 0.3,
   lightShadows: 0.5,
   lightAfterglow: 0.6,
+  lightFog: 0,
+  lightFogGrain: 0.6,
+  lightFogGlow: 1.0,
   lightQuality: 0,
   lightHueDrag: 1.0,
   lightHueShift: 0,
@@ -638,6 +645,9 @@ export const PREFERENCE_KINDS = {
   lightHaze: 'float',
   lightShadows: 'float',
   lightAfterglow: 'float',
+  lightFog: 'float',
+  lightFogGrain: 'float',
+  lightFogGlow: 'float',
   lightQuality: 'int',
   lightHueDrag: 'float',
   lightHueShift: 'float',

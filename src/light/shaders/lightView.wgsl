@@ -18,6 +18,7 @@
 #include "entityLoad.wgsl"
 @group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
+@group(0) @binding(7) var fog_texture : texture_2d<f32>;
 
 /// The solve is done by now, so this is where it had the grid.
 fn on_light(uv: vec2f) -> vec2f { return uv + u.shift.xy / vec2f(u.grid.xy); }
@@ -29,6 +30,17 @@ fn fs_air(in: FsQuadVsOut) -> @location(0) vec4f {
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     return vec4f(u.light.y * light, 1.0);
+}
+
+/// `fs_air`, and Trail Fog.
+@fragment
+fn fs_air_fog(in: FsQuadVsOut) -> @location(0) vec4f {
+    let uv = screen_ndc_to_canvas_uv(in.uv * 2.0 - 1.0, u.canvas_res.xy, u.canvas_res.zw,
+                                     u.camera.xy, u.camera.z);
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
+    let fog = textureSampleLevel(fog_texture, light_sampler, on_light(uv), 0.0).rgb;
+    return vec4f(u.light.y * light + fog, 1.0);
 }
 
 struct SpriteOut {

@@ -48,6 +48,8 @@
 // HOST SIDE: lightSolver.ts (buffers, dispatch order), lightMath.ts (weights).
 // ============================================================================
 
+#include "lightFog.wgsl"
+
 struct Params {
     // x: length   y: pass (0 travels +x, 1 travels +y)   z: cols   w: rows
     level : vec4i,
@@ -60,10 +62,13 @@ struct Params {
 }
 struct Frame {
     world : vec4i,   // x: 1 when the world wraps   yzw: reserved
+    // xy: radians of hue a pixel step turns in x and in y   z: extinction per
+    // world unit of the fog   w: its grain. All in an average trail.
+    trail : vec4f,
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
-@group(0) @binding(1) var<storage, read> vectors : array<vec4f>;    // xy: radians per pixel step in x and in y   zw: `facing`
+@group(0) @binding(1) var<storage, read> vectors : array<vec4f>;    // xy: the trail field, in average trails   zw: `facing`
 @group(0) @binding(2) var<uniform> params : Params;
 @group(0) @binding(3) var<uniform> frame : Frame;
 @group(0) @binding(4) var<storage, read> cones : array<f32>;
@@ -73,14 +78,17 @@ struct Frame {
 @group(0) @binding(8) var<storage, read_write> other_out : array<u32>;
 @group(0) @binding(9) var<storage, read> arriving_in : array<u32>;
 @group(0) @binding(10) var<storage, read_write> arriving_out : array<u32>;
-@group(0) @binding(11) var<storage, read_write> result : array<vec4f>;  // fluence
+@group(0) @binding(11) var<storage, read_write> result : array<vec4f>;  // xyz: fluence   w: how brightly fog shows it
 // The static lights, laid out by edgeLights.ts.
 @group(0) @binding(12) var<storage, read> outside : array<f32>;
-@group(0) @binding(13) var<storage, read_write> outside_result : array<vec2f>;  // fluence of the Bar, and of the Sun
+@group(0) @binding(13) var<storage, read_write> outside_result : array<vec4f>;  // fluence of the Bar, and of the Sun; and as fog shows them
 
 /// Whether there are static lights. They do not go round a Wrap world, and while
 /// there are any, nor does anything else: the rim is in the way.
 override OUTSIDE : bool = false;
+
+/// Whether trails are a fog.
+override FOG : bool = false;
 
 // How many times round a Wrap world light is followed. The haze has all but
 // extinguished it by then; a hard stop would show as a step at the world's seam.
@@ -186,6 +194,24 @@ fn write_arriving(index: i32, v: Arriving) {
 }
 
 // ---------------------------------------------------------------------------
+// Trail Fog: the trail field as a medium of fine needles lying along it
+// ---------------------------------------------------------------------------
+
+/// How much of the needles light along the unit vector `d` meets, against its
+/// average over all directions, which is 1. Grain 1 lays them along the trail, so
+/// that light going the same way slips past and light crossing it is stopped; at
+/// -1 they lie across it, and at 0 every way. **The same for `d` and `-d`**, which
+/// is what lets `T` be one number for both ways along a ray.
+///
+/// It is also how brightly they show from above when lit from `d`: a needle
+/// catches light from the side, as a hair does.
+fn across_needles(trail: vec2f, d: vec2f) -> f32 {
+    let along = dot(trail, d);
+    let cos2 = 2.0 * along * along / max(dot(trail, trail), 1e-20) - 1.0;
+    return 1.0 - frame.trail.w * select(0.0, cos2, dot(trail, trail) > 1e-20);
+}
+
+// ---------------------------------------------------------------------------
 // The shortest rays cross ONE column, from its left edge to its right: half the
 // way in the pixel they enter by, half in the one they leave by
 // ---------------------------------------------------------------------------
@@ -198,6 +224,8 @@ struct Half {
     SB     : vec2f,
     length : f32,
     lit    : f32,     // the length again, each part weighed by how dim arriving light is by then
+    share  : f32,     // how much of what stops light here is not fog, and so may glow
+    needles : f32,    // `across_needles`, this way
 }
 
 /// How a lamp's light is shared out: what it gives off along `d`, against giving
@@ -222,26 +250,34 @@ fn half_step(col: i32, rise: i32, row: i32) -> Half {
             last = vec2f(outside[2 * params.work.w + cols() + col], 1.0);
         }
         return Half(vec3f(0.0), vec3f(0.0), vec3f(0.0), select(last, first, rise > 0),
-                    select(first, last, rise > 0), 0.0, 0.0);
+                    select(first, last, rise > 0), 0.0, 0.0, 0.0, 0.0);
     }
     let i = grid_index(col, row);
     let s = scene[i];
     let steep = abs(rise);
     let length = select(params.shape.x, params.shape.y, steep == 1);
-    let depth = max(s.w * length * params.shape.z, 1e-6);
+    let v = select(vectors[i].yxwz, vectors[i], params.level.y == 0);
+    let ahead = normalize(vec2f(1.0, f32(rise)) * params.shape.zw);
+    // Fog stops light and gives none off, so a lamp in it shines as it did.
+    var density = s.w;
+    var needles = 1.0;
+    if (FOG) {
+        needles = across_needles(v.xy, ahead);
+        density += frame.trail.z * fog_amount(v.xy) * needles;
+    }
+    let share = s.w / max(density, 1e-9);
+    let depth = max(density * length * params.shape.z, 1e-6);
     let t = exp(-depth);
     // (1 - t) / depth, by series where the subtraction would lose it.
     var mean = (1.0 - t) / depth;
     if (depth < 0.05) { mean = 1.0 - depth * (0.5 - depth * (1.0 / 6.0 - depth / 24.0)); }
     // A LINE INTEGRAL OF A VECTOR FIELD DOES NOT CARE THAT THE PATH IS A
     // STAIRCASE: v.dx + v.dy adds up exactly along it, so no length enters here.
-    let v = select(vectors[i].yxwz, vectors[i], params.level.y == 0);
-    let per_step = v.xy;
+    let per_step = v.xy * select(frame.trail.yx, frame.trail.xy, params.level.y == 0);
     let angle = 0.5 * (per_step.x + f32(rise) * per_step.y);
-    let light = s.xyz * (depth * mean);
-    let ahead = normalize(vec2f(1.0, f32(rise)) * params.shape.zw);
+    let light = s.xyz * (depth * mean * share);
     return Half(light * beam(v.zw, ahead), light * beam(v.zw, -ahead), t * vec3f(1.0, cos(angle), sin(angle)),
-                vec2f(0.0), vec2f(0.0), length, length * mean);
+                vec2f(0.0), vec2f(0.0), length, length * mean, share, needles);
 }
 
 fn grid_index(col: i32, row: i32) -> i32 {
@@ -423,6 +459,9 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
     var light = vec3f(0.0);
     var own = 0.0;
     var beyond = vec2f(0.0);
+    // The same light as the needles of the fog show it.
+    var shown = 0.0;
+    var beyond_shown = vec2f(0.0);
     for (var rise = -1; rise <= 1; rise++) {
         let cone = cones[rise + 1] * ARRIVING_SCALE;
         let me = half_step(col, rise, row);
@@ -430,26 +469,31 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
         // This pixel as the near half of a step...
         let m = read_arriving(slot(1, col, rise, row));
         let q = half_step(col, rise, wrap_row(row + rise));
-        light += me.lit * (m.near + cone * q.B + through(turn_back(q.T), m.far));
+        var arriving = m.near + cone * q.B + through(turn_back(q.T), m.far);
         // ...and as the far half of the one that arrives here.
         let start = wrap_row(row - rise);
         let n = read_arriving(slot(1, col, rise, start));
         let p = half_step(col, rise, start);
-        light += me.lit * (n.far + cone * p.F + through(p.T, n.near));
+        arriving += n.far + cone * p.F + through(p.T, n.near);
+        light += me.lit * arriving;
 
-        own += 4.0 * cone * (me.length - me.lit);
+        let mine = 4.0 * cone * (me.length - me.lit) * me.share;
+        own += mine;
+        if (FOG) { shown += me.needles * (me.lit * arriving.x + mine * scene[grid_index(col, row)].x); }
         if (OUTSIDE) {
-            beyond += me.lit * (m.outside_near + weights(1, rise, 1) * q.SB + q.T.x * m.outside_far);
-            beyond += me.lit * (n.outside_far + weights(1, rise, 0) * p.SF + p.T.x * n.outside_near);
+            let brought = me.lit * (m.outside_near + weights(1, rise, 1) * q.SB + q.T.x * m.outside_far
+                + n.outside_far + weights(1, rise, 0) * p.SF + p.T.x * n.outside_near);
+            beyond += brought;
+            beyond_shown += me.needles * brought;
         }
     }
     let i = grid_index(col, row);
     let fluence = (light + own * scene[i].xyz) / ARRIVING_SCALE;
     // The second pass adds to the first.
-    let before = select(vec3f(0.0), result[i].xyz, params.level.y == 1);
-    result[i] = vec4f(before + fluence, 0.0);
+    let before = select(vec4f(0.0), result[i], params.level.y == 1);
+    result[i] = before + vec4f(fluence, shown / ARRIVING_SCALE);
     if (OUTSIDE) {
-        let last = select(vec2f(0.0), outside_result[i], params.level.y == 1);
-        outside_result[i] = last + beyond / ARRIVING_SCALE;
+        let last = select(vec4f(0.0), outside_result[i], params.level.y == 1);
+        outside_result[i] = last + vec4f(beyond, beyond_shown) / ARRIVING_SCALE;
     }
 }

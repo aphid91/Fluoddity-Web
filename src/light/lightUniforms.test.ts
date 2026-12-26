@@ -13,6 +13,7 @@ import {
   lightSettingsDiffer,
   lightSettingsFrom,
   packLightUniforms,
+  trailUniforms,
   perSolve,
 } from './lightUniforms.ts';
 
@@ -66,16 +67,15 @@ test('every lane lands where the struct says', () => {
 });
 
 test('hue drag is per world distance, so a stretched pixel turns more along its length', () => {
-  const f32 = new Float32Array(packLightUniforms(INPUTS));
+  const { settings, grid, view } = INPUTS;
+  const [x, y] = trailUniforms({ ...settings, hueDrag: 1 }, grid, view.canvasSize);
   const pixelAspect = 1600 / 900 / (512 / 256);
-  close(f32[16]! / f32[17]!, pixelAspect);
+  close(x / y, pixelAspect);
 });
 
 test('hue drag of zero turns nothing, and its sign is the direction', () => {
   const drag = (hueDrag: number): number =>
-    new Float32Array(
-      packLightUniforms({ ...INPUTS, settings: { ...INPUTS.settings, hueDrag } }),
-    )[16]!;
+    trailUniforms({ ...INPUTS.settings, hueDrag }, INPUTS.grid, INPUTS.view.canvasSize)[0];
   assert.equal(drag(0), 0);
   close(drag(-1), -drag(1));
 });

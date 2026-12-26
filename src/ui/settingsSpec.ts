@@ -1127,6 +1127,47 @@ export const SETTINGS: readonly Setting[] = [
     group: 'Light',
   }),
   setting({
+    field: 'lightFog',
+    label: 'Trail Fog',
+    tier: BASIC,
+    source: PREFS,
+    kind: GATED,
+    hi: 4.0,
+    gateOn: 1.0,
+    help:
+      '(Light View) Makes the trails a fog, thicker where they are stronger. It holds ' +
+      'light back, and shows where light falls on it.',
+    group: 'Light',
+  }),
+  setting({
+    field: 'lightFogGrain',
+    label: 'Fog Grain',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: -1.0,
+    hi: 1.0,
+    help:
+      '(Light View) Makes the fog of fine needles: along the trails at 1, across them ' +
+      'at -1, and pointing every way at 0. Light slips along needles and is stopped ' +
+      'crossing them, and they shine when lit from the side.',
+    group: 'Light',
+    revealsOn: 'lightFog',
+  }),
+  setting({
+    field: 'lightFogGlow',
+    label: 'Fog Glow',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    hi: 4.0,
+    help:
+      '(Light View) How brightly light shows in the fog. At 0 the fog only holds it ' +
+      'back.',
+    group: 'Light',
+    revealsOn: 'lightFog',
+  }),
+  setting({
     field: 'lightBounce',
     label: 'Bounce Light',
     tier: BASIC,

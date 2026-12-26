@@ -13,12 +13,14 @@
 //   colors   what colour the matter in each pixel is     (Bounce Light)
 //   bounce   some of the last solve's light, given back  (Bounce Light)
 //   finish_lit   `finish`, and the static lights as well
+//   finish_fog, finish_lit_fog   and how Trail Fog shows it all
 //
 // The grid covers the world exactly and is stored in canvas-texture order: row 0
 // is the row canvas uv.y = 0 samples. Every consumer goes through world_to_uv,
 // so there is no flip anywhere in Light view.
 #include "common.wgsl"
 #include "lightCommon.wgsl"
+#include "lightFog.wgsl"
 
 @group(0) @binding(0) var<uniform> u : LightUniforms;
 @group(0) @binding(1) var<storage, read> entities : array<vec4f>;
@@ -46,7 +48,9 @@
 // Three per pixel: the colours of the matter in it, summed as `deposits` are.
 @group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
-@group(0) @binding(17) var<storage, read> outside_result : array<vec2f>;
+@group(0) @binding(17) var<storage, read> outside_result : array<vec4f>;
+// The light that Trail Fog sends up to the viewer.
+@group(0) @binding(18) var fog_out : texture_storage_2d<rgba16float, write>;
 
 /// Everything here that reads light reads the last solve's.
 fn on_light(uv: vec2f) -> vec2f { return uv + u.shift.zw / vec2f(u.grid.xy); }
@@ -244,16 +248,26 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
         facing = full * sqrt(agreement) * heading / max(length(heading), 1e-9);
     }
 
-    let flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy / CANVAS_VALUE_SCALE;
+    var flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy;
+    if (u.look.x > 0.0) {
+        // One look would miss trails finer than a pixel of the grid, which hardly
+        // shows in how they turn a hue, and in fog leaves gaps.
+        flow = vec2f(0.0);
+        for (var k = 0u; k < 4u; k++) {
+            let at = uv + 0.5 * (strip_corner(k) - 0.5) / vec2f(u.grid.xy);
+            flow += 0.25 * textureSampleLevel(canvas_texture, light_sampler, at, 0.0).xy;
+        }
+    }
+    flow /= CANVAS_VALUE_SCALE;
     let every = max(vec2i(1), u.grid.xy / TRAIL_SAMPLES);
     if (all(vec2i(gid.xy) % every == vec2i(0))) {
         atomicAdd(&stats[STAT_TRAIL_SUM], u32(min(length(flow), TRAIL_MAX) * TRAIL_SCALE));
         atomicAdd(&stats[STAT_TRAIL_COUNT], 1u);
     }
-    // Trail strength differs tenfold between presets, so Hue Drag is measured in
+    // Trail strength differs tenfold between presets, so Hue Drag and Trail Fog are in
     // average trails: a setting then means about the same in every one.
     let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
-    vectors[i] = vec4f(u.look.xy * flow / average, facing);
+    vectors[i] = vec4f(flow / average, facing);
     textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, 0.0, 0.0, 0.0));
 }
 
@@ -330,11 +344,39 @@ fn finish(@builtin(global_invocation_id) gid: vec3u) {
     finish_pixel(vec2i(gid.xy), i32(gid.y) * u.grid.x + i32(gid.x), vec4f(0.0));
 }
 
+fn outside_light(at: vec2f) -> vec4f {
+    let color = (at.x * u.bar.rgb + at.y * u.sun.rgb) / (2.0 * PI);
+    return vec4f(color, dot(color, vec3f(1.0 / 3.0)));
+}
+
 @compute @workgroup_size(8, 8)
 fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
-    let outside = outside_result[i] / (2.0 * PI);
-    let color = outside.x * u.bar.rgb + outside.y * u.sun.rgb;
-    finish_pixel(vec2i(gid.xy), i, vec4f(color, dot(color, vec3f(1.0 / 3.0))));
+    finish_pixel(vec2i(gid.xy), i, outside_light(outside_result[i].xy));
+}
+
+/// `fixed` as fog shows it. The solve works that out for how bright the light is,
+/// and its colour goes along.
+fn show_fog(pixel: vec2i, i: i32, fixed: vec3f) {
+    let light = result[i] / (2.0 * PI);
+    let color = max(yc_to_rgb(light.xyz * (light.w / max(light.x, 1e-9))), vec3f(0.0));
+    let amount = u.look.y * fog_amount(vectors[i].xy);
+    textureStore(fog_out, pixel, vec4f(amount * (color + fixed), 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn finish_fog(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
+    let i = i32(gid.y) * u.grid.x + i32(gid.x);
+    finish_pixel(vec2i(gid.xy), i, vec4f(0.0));
+    show_fog(vec2i(gid.xy), i, vec3f(0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn finish_lit_fog(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
+    let i = i32(gid.y) * u.grid.x + i32(gid.x);
+    finish_pixel(vec2i(gid.xy), i, outside_light(outside_result[i].xy));
+    show_fog(vec2i(gid.xy), i, outside_light(outside_result[i].zw).rgb);
 }

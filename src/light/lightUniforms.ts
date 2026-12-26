@@ -51,6 +51,10 @@ export interface LightSettings {
   readonly shadows: number;
   /** 0..1: how much of the last frame's lamps and shadows linger. */
   readonly afterglow: number;
+  /** Trail Fog: how thick, 0 being off; -1..1, across the trails to along; how bright. */
+  readonly fog: number;
+  readonly fogGrain: number;
+  readonly fogGlow: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
   readonly quality: number;
 
@@ -114,6 +118,9 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     haze: prefs.lightHaze,
     shadows: prefs.lightShadows,
     afterglow: prefs.lightAfterglow,
+    fog: prefs.lightFog,
+    fogGrain: prefs.lightFogGrain,
+    fogGlow: prefs.lightFogGlow,
     quality: prefs.lightQuality,
     hueDrag: prefs.lightHueDrag,
     hueShift: prefs.lightHueShift,
@@ -184,6 +191,11 @@ export function hazeDensity(haze: number): number {
  */
 const FULL_SHADOW = 0.3;
 
+/** Extinction of Trail Fog where trails are average, per world unit. */
+const FULL_FOG = 3;
+/** How brightly that shows the light in it: about as air does at its default. */
+const FULL_FOG_GLOW = 0.35;
+
 /** Extinction of a solid wall, per world unit: even a thin stroke is opaque. */
 const FULL_WALL = 300;
 
@@ -252,6 +264,25 @@ export interface LightUniformInputs {
   readonly comesRound: boolean;
 }
 
+/**
+ * What the solve makes of trails, all in an average one: radians of hue a pixel
+ * step turns in x and in y, then the extinction and the grain of Trail Fog.
+ */
+export function trailUniforms(
+  settings: LightSettings,
+  grid: LightGrid,
+  canvasSize: readonly [number, number],
+): readonly [number, number, number, number] {
+  const [halfWidth, halfHeight] = worldHalfExtent(canvasSize);
+  const drag = FULL_HUE_DRAG * settings.hueDrag;
+  return [
+    (drag * 2 * halfWidth) / grid.width,
+    (drag * 2 * halfHeight) / grid.height,
+    FULL_FOG * settings.fog,
+    settings.fogGrain,
+  ];
+}
+
 export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   const { view, grid, settings, solves } = inputs;
   const buffer = new ArrayBuffer(LIGHT_UNIFORM_SIZE);
@@ -271,12 +302,10 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
     ],
     12,
   );
-  const [halfWidth, halfHeight] = worldHalfExtent(view.canvasSize);
-  const drag = FULL_HUE_DRAG * settings.hueDrag;
   f32.set(
     [
-      (drag * 2 * halfWidth) / grid.width,
-      (drag * 2 * halfHeight) / grid.height,
+      settings.fog > 0 ? 1 : 0,
+      FULL_FOG_GLOW * settings.fog * settings.fogGlow,
       settings.wallGlow,
       SPRITE_SIZE * settings.size,
     ],

@@ -150,3 +150,25 @@ test('light going back along a ray is turned back', () => {
   assert.match(solve, /p\.B \+ through\(turn_back\(p\.T\), q\.B\)/);
   assert.match(solve, /through\(turn_back\(q\.T\), m\.far\)/);
 });
+
+test('fog stops light as much one way along a ray as the other', () => {
+  // `T` is one number for both ways. An odd power of `along` would still look
+  // like light, and be wrong.
+  assert.match(solve, /let along = dot\(trail, d\);\s*let cos2 = 2\.0 \* along \* along \//);
+  assert.match(solve, /depth \* mean \* share/);
+  // Off, it is not there at all.
+  assert.match(solve, /override FOG : bool = false;/);
+  assert.match(solve, /if \(FOG\) \{\s*needles = across_needles/);
+});
+
+test('every constant a Light shader uses is one it has', () => {
+  // Nothing here compiles WGSL, and an include that lost one would pass every
+  // other test and leave Light view blank.
+  for (const [name, source] of Object.entries({ grid, solve, view })) {
+    const known = new Set(
+      [...source.matchAll(/\b(?:const|override|let|var(?:<[^>]*>)?)\s+(\w+)/g)].map((m) => m[1]!),
+    );
+    const used = new Set(source.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g));
+    assert.deepEqual([...used].filter((u) => !known.has(u)), [], name);
+  }
+});
