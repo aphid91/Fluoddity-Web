@@ -95,6 +95,7 @@ interface Variant {
 interface BouncePipelines {
   readonly colors: GPUComputePipeline;
   readonly bounce: GPUComputePipeline;
+  readonly bounceFog: GPUComputePipeline;
 }
 
 /** Pipelines not built until `get` is first called, which returns null until they are. */
@@ -158,7 +159,11 @@ interface Bound {
   readonly entities: GPUBuffer;
   readonly field: GPUTextureView;
   readonly groups: WeakMap<GPUTextureView, CanvasGroups>;
-  bounce: { readonly colors: GPUBindGroup; readonly bounce: GPUBindGroup } | null;
+  bounce: {
+    readonly colors: GPUBindGroup;
+    readonly bounce: GPUBindGroup;
+    bounceFog: GPUBindGroup | null;
+  } | null;
 }
 
 /** `DROPDOWN_MODES.lightAlternate` in ui/settingsSpec.ts. */
@@ -363,14 +368,7 @@ export class LightView {
   private variantGroups(sized: Sized, variant: Variant): VariantGroups {
     const known = sized.variants.get(variant);
     if (known !== undefined) return known;
-    const { width, height } = sized.solver.grid;
-    sized.fog ??= this.device.createTexture({
-      label: 'light-fog',
-      size: [width, height],
-      format: 'rgba16float',
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    const fog = sized.fog.createView();
+    const fog = this.fogTexture(sized).createView();
     const finish: Record<number, GPUBindingResource> = {
       0: { buffer: this.uniforms },
       8: { buffer: sized.solver.result },
@@ -455,7 +453,10 @@ export class LightView {
     encoder
       .beginRenderPass({
         label: 'light-forget',
-        colorAttachments: sized.views.map((view) => ({
+        colorAttachments: [
+          ...sized.views,
+          ...(sized.fog === null ? [] : [sized.fog.createView()]),
+        ].map((view) => ({
           view,
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
           loadOp: 'clear' as const,
@@ -501,8 +502,17 @@ export class LightView {
     inject.setBindGroup(0, groups.resolve);
     inject.dispatchWorkgroups(across, down);
     if (bouncing !== null && bounce !== null) {
-      inject.setPipeline(bouncing.bounce);
-      inject.setBindGroup(0, bounce.bounce);
+      if (variant?.fog === true) {
+        bounce.bounceFog ??= this.group('light-bounce', bouncing.bounceFog, {
+          ...this.bounceResources(bound),
+          19: this.fogTexture(sized).createView(),
+        });
+        inject.setPipeline(bouncing.bounceFog);
+        inject.setBindGroup(0, bounce.bounceFog);
+      } else {
+        inject.setPipeline(bouncing.bounce);
+        inject.setBindGroup(0, bounce.bounce);
+      }
       inject.dispatchWorkgroups(across, down);
     }
     inject.end();
@@ -597,11 +607,12 @@ export class LightView {
 
   private async loadBounce(): Promise<BouncePipelines> {
     const { grid } = this.pipelines!;
-    const [colors, bounce] = await Promise.all([
+    const [colors, bounce, bounceFog] = await Promise.all([
       this.gridPipeline(grid, 'colors'),
       this.gridPipeline(grid, 'bounce'),
+      this.gridPipeline(grid, 'bounce_fog'),
     ]);
-    return { colors, bounce };
+    return { colors, bounce, bounceFog };
   }
 
   /**
@@ -717,17 +728,37 @@ export class LightView {
         1: { buffer: bound.entities },
         16: bodies,
       }),
-      bounce: this.group('light-bounce', pipelines.bounce, {
-        0: { buffer: this.uniforms },
-        4: { buffer: sized.solver.scene },
-        5: { buffer: sized.solver.vectors },
-        7: this.sampler,
-        11: bound.field,
-        12: sized.views[0],
-        16: bodies,
-      }),
+      bounce: this.group('light-bounce', pipelines.bounce, this.bounceResources(bound)),
+      bounceFog: null,
     };
     return bound.bounce;
+  }
+
+  /** Once `bodies` is there. */
+  private bounceResources({ sized, field }: Bound): Record<number, GPUBindingResource> {
+    return {
+      0: { buffer: this.uniforms },
+      4: { buffer: sized.solver.scene },
+      5: { buffer: sized.solver.vectors },
+      7: this.sampler,
+      11: field,
+      12: sized.views[0],
+      16: { buffer: sized.bodies! },
+    };
+  }
+
+  private fogTexture(sized: Sized): GPUTexture {
+    const { width, height } = sized.solver.grid;
+    sized.fog ??= this.device.createTexture({
+      label: 'light-fog',
+      size: [width, height],
+      format: 'rgba16float',
+      usage:
+        GPUTextureUsage.STORAGE_BINDING |
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.RENDER_ATTACHMENT, // For `clearPast`.
+    });
+    return sized.fog;
   }
 
   private canvasGroups(

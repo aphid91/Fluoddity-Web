@@ -25,7 +25,8 @@ struct LightUniforms {
     // x: haze, extinction per world unit   y: a particle's shadow, in widths of
     // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
     medium     : vec4f,
-    // x: whether trails are a fog   y: how brightly that shows   z: glow of walls
+    // x: extinction per world unit of an average trail's fog, 0 for none
+    // y: how brightly that shows   z: glow of walls
     // w: sprite size
     look       : vec4f,
     // The two signals, SIGNAL_*, and how many bands each spans: x with y, z with w

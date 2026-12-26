@@ -307,7 +307,7 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   );
   f32.set(
     [
-      settings.fog > 0 ? 1 : 0,
+      FULL_FOG * settings.fog,
       FULL_FOG_GLOW * settings.fog * settings.fogGlow,
       settings.wallGlow,
       SPRITE_SIZE * settings.size,

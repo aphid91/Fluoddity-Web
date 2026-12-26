@@ -1626,8 +1626,10 @@ The trail field as a medium of fine needles, in the same solve as everything els
   of it for the air to add.
 - **Near a lamp there are eight directions**, so between them the grain is blurred, by
   about a third at worst.
-- **It gives no light back to the solve.** Needles that sent light on another way would
-  need the directions it came from kept to the next solve.
+- **Bounce Light takes it in, evenly all round, as it does everything else.** What is
+  given back is what the needles caught, not the light going by, or light running along
+  them would be made more of each solve and grow for ever. Needles that sent light on a
+  particular way would need the directions it came from kept to the next solve.
 - Thickness is in average trails, as Hue Drag is, and levels off at ten. Four looks a
   pixel, or trails finer than the grid leave gaps. It is left out of Crowding.
 - **Off means free**: `FOG` is a pipeline constant like `OUTSIDE`, and the solve is the

@@ -1176,8 +1176,8 @@ export const SETTINGS: readonly Setting[] = [
     kind: GATED,
     gateOn: 0.6,
     help:
-      '(Light View) Particles and walls give back some of the light that reaches ' +
-      'them, in their own color (see Own Color), which fills in shadows. Costs ' +
+      '(Light View) Particles, walls and Trail Fog give back some of the light that ' +
+      'reaches them, in their own color (see Own Color), which fills in shadows. Costs ' +
       'nothing while off.',
     group: 'Light',
   }),

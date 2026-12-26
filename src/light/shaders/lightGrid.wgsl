@@ -12,6 +12,7 @@
 //
 //   colors   what colour the matter in each pixel is     (Bounce Light)
 //   bounce   some of the last solve's light, given back  (Bounce Light)
+//   bounce_fog   the same where there is Trail Fog, which gives some back as well
 //   finish_lit   `finish`, and the static lights as well
 //   finish_fog, finish_lit_fog   and how Trail Fog shows it all
 //
@@ -49,8 +50,9 @@
 @group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
 @group(0) @binding(17) var<storage, read> outside_result : array<vec4f>;
-// The light that Trail Fog sends up to the viewer.
+// The light that the needles of Trail Fog catch, in an average trail's worth.
 @group(0) @binding(18) var fog_out : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(19) var fog_texture : texture_2d<f32>;
 
 /// Everything here that reads light reads the last solve's.
 fn on_light(uv: vec2f) -> vec2f { return uv + u.shift.zw / vec2f(u.grid.xy); }
@@ -305,18 +307,33 @@ fn colors(@builtin(global_invocation_id) gid: vec3u) {
 @compute @workgroup_size(8, 8)
 fn bounce(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
-    let i = i32(gid.y) * u.grid.x + i32(gid.x);
+    give_back(gid.xy, vec3f(0.0));
+}
+
+/// Fog gives back what its needles CATCH, not what goes by. Light slipping along them
+/// is neither stopped nor given back; if it were given back all the same, there would
+/// be more light than before, and it would grow for ever.
+@compute @workgroup_size(8, 8)
+fn bounce_fog(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
+    let caught = textureSampleLevel(fog_texture, light_sampler, on_light(pixel_uv(gid.xy)), 0.0).rgb;
+    give_back(gid.xy, u.look.x * caught);
+}
+
+/// `caught` is what fog adds: light stopped per world unit, as `matter * light` is.
+fn give_back(pixel: vec2u, caught: vec3f) {
+    let i = i32(pixel.y) * u.grid.x + i32(pixel.x);
     let sum = vec3f(f32(atomicExchange(&bodies[3 * i], 0)),
                     f32(atomicExchange(&bodies[3 * i + 1], 0)),
                     f32(atomicExchange(&bodies[3 * i + 2], 0))) / DEPOSIT_SCALE;
-    let uv = pixel_uv(gid.xy);
+    let uv = pixel_uv(pixel);
     // Walls are white. Haze gives back nothing, or it would fill every shadow.
     let wall = wall_density(textureSampleLevel(field_texture, light_sampler, uv, 0.0).rg);
     let matter = sum * shadow_scale() + wall;
     let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     // Taken up as slowly as the rest of the scene is, which it is eased along with
     // from here on. `resolve` has already divided by the extinction.
-    let given = rgb_to_yc(MAX_ALBEDO * u.finish.y * u.finish.x * matter * light)
+    let given = rgb_to_yc(MAX_ALBEDO * u.finish.y * u.finish.x * (matter * light + caught))
         / max(scene[i].w, 1e-9);
     let before = scene[i].x;
     scene[i] += vec4f(given, 0.0);
@@ -367,8 +384,7 @@ fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
 fn show_fog(pixel: vec2i, i: i32, fixed: vec3f) {
     let light = solved(i) / (2.0 * PI);
     let color = max(yc_to_rgb(light.xyz * (light.w / max(light.x, 1e-9))), vec3f(0.0));
-    let amount = u.look.y * fog_amount(vectors[i].xy);
-    textureStore(fog_out, pixel, vec4f(amount * (color + fixed), 1.0));
+    textureStore(fog_out, pixel, vec4f(fog_amount(vectors[i].xy) * (color + fixed), 1.0));
 }
 
 @compute @workgroup_size(8, 8)

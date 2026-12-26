@@ -133,7 +133,9 @@ test('light that goes on bouncing always dies away', () => {
   // Turning a pure hue by 60 degrees and clipping it makes it a third brighter.
   assert.ok(constant(grid, 'MAX_ALBEDO') * (4 / 3) < 1);
   // Eased along with the scene it is added to, or it would pile up in Afterglow.
-  assert.match(grid, /MAX_ALBEDO \* u\.finish\.y \* u\.finish\.x \* matter \* light/);
+  assert.match(grid, /MAX_ALBEDO \* u\.finish\.y \* u\.finish\.x \* \(matter \* light \+ caught\)/);
+  // And fog only gives back what it stops, not what slips by.
+  assert.match(grid, /give_back\(gid\.xy, u\.look\.x \* caught\)/);
 });
 
 test('a beam leaves each end of a step the way that end faces', () => {
