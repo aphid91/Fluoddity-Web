@@ -80,6 +80,14 @@ export function autoResolution(solveMs: number): number {
 }
 
 /**
+ * What Auto chooses for Alternate Sweeps, given the same and the grid that is in use:
+ * to halve a solve that would take more than a quarter of a 60 fps frame.
+ */
+export function autoAlternates(solveMs: number, { width, height }: LightGrid): boolean {
+  return (solveMs * width * height) / 256 ** 2 > 4;
+}
+
+/**
  * Rays of length `length` in one pass, INCLUDING the extra row that acts as the
  * world's edge when it does not wrap. Storage is sized for it always, so a
  * boundary-mode change reallocates nothing.

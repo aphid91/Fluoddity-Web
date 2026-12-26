@@ -39,8 +39,9 @@ test('a preset holds every Light setting there is', () => {
 test('built-in presets are complete but for quality, and in range', () => {
   for (const { name, settings } of BUILT_IN_PRESETS) {
     assert.equal(settings.lightQuality, undefined, name);
+    assert.equal(settings.lightAlternate, undefined, name);
     for (const field of LIGHT_FIELDS) {
-      if (field === 'lightQuality') continue;
+      if (field === 'lightQuality' || field === 'lightAlternate') continue;
       const value = settings[field];
       const spec = SETTINGS.find((s) => s.field === field)!;
       assert.ok(value !== undefined && value >= spec.lo && value <= spec.hi, `${name} ${field}`);

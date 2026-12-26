@@ -31,7 +31,7 @@ import { timestampWrites } from '../gpu/passTimer.ts';
 import { compileModule } from '../gpu/shaderModule.ts';
 import { worldHalfExtent } from '../particleSystem/coords.ts';
 import type { CameraFrame } from '../camera/camera.ts';
-import { type LightGrid, autoResolution, gridFor, jitters, resolutionFor } from './lightMath.ts';
+import { type LightGrid, autoAlternates, autoResolution, gridFor, jitters, resolutionFor } from './lightMath.ts';
 import { LightSolver, type SolverPipelines, createSolverPipelines } from './lightSolver.ts';
 import {
   LIGHT_SHIFT_OFFSET,
@@ -58,6 +58,8 @@ export interface LightFrame {
   readonly perSample: boolean;
   /** ... each with the grid in a different place, to smooth it out: see `jitters`. */
   readonly jitter: boolean;
+  /** Whether this is for a video, which is solved in full whatever Alternate Sweeps says. */
+  readonly recorded: boolean;
   /**
    * Whether the world has started over in this frame, before anything is drawn.
    * Light from before it did would be light from a world that no longer exists.
@@ -159,6 +161,9 @@ interface Bound {
   bounce: { readonly colors: GPUBindGroup; readonly bounce: GPUBindGroup } | null;
 }
 
+/** `DROPDOWN_MODES.lightAlternate` in ui/settingsSpec.ts. */
+const ALTERNATE_AUTO = 0;
+const ALTERNATE_ON = 2;
 /** One `shift`, in bytes. */
 const SHIFT_SIZE = 16;
 /** `STATS_WORDS` in lightCommon.wgsl, in bytes. */
@@ -186,6 +191,9 @@ export class LightView {
   private pipelines: Pipelines | null = null;
   /** What Auto means here: a guess until the probe reports. */
   private autoResolution = PROBE_RESOLUTION;
+  private solveMs = 0;
+  /** Whether this frame solves only half the rays: see `LightSolver.encode`. */
+  private alternate = false;
 
   private sized: Sized | null = null;
   private bound: Bound | null = null;
@@ -272,6 +280,11 @@ export class LightView {
       wraps,
       trailUniforms(light.settings, sized.solver.grid, frame.canvasSize),
     );
+    this.alternate =
+      !light.recorded &&
+      (light.settings.alternate === ALTERNATE_ON ||
+        (light.settings.alternate === ALTERNATE_AUTO &&
+          autoAlternates(this.solveMs, sized.solver.grid)));
     this.bouncing = light.settings.bounce > 0 ? this.lazyBounce.get() : null;
 
     const solves = light.perSample ? samples : 1;
@@ -385,6 +398,11 @@ export class LightView {
     return groups;
   }
 
+  /** Another view is showing, so the light goes out of date. */
+  rest(): void {
+    if (this.sized !== null) this.sized.solver.stale = true;
+  }
+
   /** Draw one sample. Only after a `prepare` that returned true. */
   render(encoder: GPUCommandEncoder, target: GPUTextureView, frame: CameraFrame): void {
     const { pipelines, bound } = this;
@@ -431,6 +449,7 @@ export class LightView {
 
   /** Everything a solve reads that an earlier one wrote. `resolve` knows zeros. */
   private clearPast(encoder: GPUCommandEncoder, sized: Sized): void {
+    sized.solver.stale = true;
     encoder.clearBuffer(sized.solver.scene);
     encoder.clearBuffer(sized.memory);
     encoder
@@ -488,7 +507,7 @@ export class LightView {
     }
     inject.end();
 
-    sized.solver.encode(encoder);
+    sized.solver.encode(encoder, this.alternate);
 
     const finish = encoder.beginComputePass({
       label: 'light-finish',
@@ -606,6 +625,7 @@ export class LightView {
     }
     solver.destroy();
     this.autoResolution = autoResolution(fastest);
+    this.solveMs = fastest;
     console.log(
       `Light view: ${fastest.toFixed(1)} ms per ${PROBE_RESOLUTION}^2 solve, ` +
         `so Auto is ${this.autoResolution}^2`,

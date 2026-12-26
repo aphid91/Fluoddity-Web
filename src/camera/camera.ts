@@ -514,6 +514,7 @@ export class Camera {
     // over from the last visit is gone within a few.
     // A reset is the one past it must not ease from, whichever mode is showing.
     if (frame.light?.fresh === true) this.light.forget();
+    if (this.state.mode !== 'light') this.light.rest();
     this.lit = this.state.mode === 'light' && this.light.prepare(frame, this.state, samples);
   }
 

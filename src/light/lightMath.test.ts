@@ -18,6 +18,7 @@ import {
   rayCount,
   resolutionFor,
   stepLengths,
+  autoAlternates,
   jitters,
 } from './lightMath.ts';
 
@@ -136,4 +137,12 @@ test('jitter covers the pixel evenly and leaves the light where it was', () => {
       if (count > 2) assert.ok(gap < 4 / count, `${count}: a gap of ${gap}`);
     }
   }
+});
+
+test('Auto halves only a solve that takes much of a frame', () => {
+  const at = (side: number) => ({ width: side, height: side });
+  // An integrated GPU at the 128 it is given, and a good one at 512 and at 1024.
+  assert.equal(autoAlternates(17, at(128)), true);
+  assert.equal(autoAlternates(0.8, at(512)), false);
+  assert.equal(autoAlternates(0.8, at(1024)), true);
 });

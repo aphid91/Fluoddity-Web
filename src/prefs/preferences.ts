@@ -174,6 +174,8 @@ export interface Preferences {
   readonly lightFogGlow: number;
   /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
   readonly lightQuality: number;
+  /** Whether to solve half the light a frame, in turns: an index into `lightAlternate`. */
+  readonly lightAlternate: number;
   /** How far the trail field turns the hue of light crossing it. Signed. */
   readonly lightHueDrag: number;
   /** The light a lamp gives off, against its own colour. */
@@ -533,6 +535,7 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightFogGrain: 0.6,
   lightFogGlow: 1.0,
   lightQuality: 0,
+  lightAlternate: 0,
   lightHueDrag: 1.0,
   lightHueShift: 0,
   lightSaturation: 1.0,
@@ -649,6 +652,7 @@ export const PREFERENCE_KINDS = {
   lightFogGrain: 'float',
   lightFogGlow: 'float',
   lightQuality: 'int',
+  lightAlternate: 'int',
   lightHueDrag: 'float',
   lightHueShift: 'float',
   lightSaturation: 'float',

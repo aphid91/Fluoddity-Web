@@ -946,6 +946,7 @@ export class Orchestrator implements CommandBus {
         running: !this.paused,
         perSample: this.recorder?.settings.lightPerSample ?? false,
         jitter: this.recorder?.settings.lightJitter ?? false,
+        recorded: this.recorder !== null,
         // The step that carries a reset out is about to run. A paused frame
         // still shows the old world, so it is left for the one that resumes.
         fresh:

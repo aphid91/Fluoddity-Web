@@ -57,6 +57,8 @@ export interface LightSettings {
   readonly fogGlow: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
   readonly quality: number;
+  /** Index into the Alternate Sweeps dropdown, likewise. */
+  readonly alternate: number;
 
   // --- colour ---
   /** Signed: how far the trail field turns the hue of light crossing it. */
@@ -122,6 +124,7 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     fogGrain: prefs.lightFogGrain,
     fogGlow: prefs.lightFogGlow,
     quality: prefs.lightQuality,
+    alternate: prefs.lightAlternate,
     hueDrag: prefs.lightHueDrag,
     hueShift: prefs.lightHueShift,
     saturation: prefs.lightSaturation,

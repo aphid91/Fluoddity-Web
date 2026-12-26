@@ -95,6 +95,8 @@ function layoutFor(
 
 interface Step {
   readonly entryPoint: EntryPoint;
+  /** Which way its rays run. */
+  readonly axis: number;
   readonly group: GPUBindGroup;
   readonly workgroups: number;
   /** Only a Wrap world needs rays as long as itself. */
@@ -107,9 +109,9 @@ export class LightSolver {
   readonly scene: GPUBuffer;
   /** Per pixel: the trail field, in average trails, then which way it shines. */
   readonly vectors: GPUBuffer;
-  /** Per pixel: fluence, as (Y, C), then how brightly fog shows it. */
+  /** Per pixel: fluence, as (Y, C), then how brightly fog shows it. A half from each axis, to be added. */
   readonly result: GPUBuffer;
-  /** Per pixel: fluence of the Bar and of the Sun, then as fog shows them. */
+  /** Per pixel: fluence of the Bar and of the Sun, then as fog shows them. Halves likewise. */
   readonly outsideResult: GPUBuffer;
 
   private readonly device: GPUDevice;
@@ -124,6 +126,9 @@ export class LightSolver {
   private readonly frameUniforms: GPUBuffer;
   private steps: Step[] = [];
   private wrap = false;
+  /** Set when neither half of the light is worth keeping: see `encode`. */
+  stale = true;
+  private turn = 0;
 
   /** `worldSize` is the world's extent, which with `grid` fixes the pixel's shape. */
   constructor(
@@ -147,8 +152,8 @@ export class LightSolver {
     };
     this.scene = make('scene', pixels * 16, STORAGE | COPY_DST);
     this.vectors = make('vectors', pixels * 16, STORAGE | COPY_DST);
-    this.result = make('result', pixels * 16, STORAGE | COPY_SRC);
-    this.outsideResult = make('outside-result', pixels * 16);
+    this.result = make('result', pixels * 32, STORAGE | COPY_SRC);
+    this.outsideResult = make('outside-result', pixels * 32);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     this.buildRays(false);
     this.setFrame(false, [0, 0, 0, 0]);
@@ -177,6 +182,7 @@ export class LightSolver {
     const { device, pipelines, worldSize } = this;
     const { width, height } = this.grid;
     const bytes = outside ? RAY_BYTES.outside : RAY_BYTES.plain;
+    this.stale = true;
     for (const buffer of this.rayBuffers) buffer.destroy();
     this.rayBuffers = [];
     this.steps = [];
@@ -241,6 +247,7 @@ export class LightSolver {
         device.queue.writeBuffer(params, 0, data);
         this.steps.push({
           entryPoint,
+          axis,
           wrapOnly,
           workgroups: Math.ceil(count / WORKGROUP),
           group: device.createBindGroup({
@@ -295,6 +302,7 @@ export class LightSolver {
    * Before the encoder opens.
    */
   setFrame(wrap: boolean, trail: readonly number[]): void {
+    if (wrap !== this.wrap) this.stale = true;
     this.wrap = wrap;
     const data = new ArrayBuffer(FRAME_SIZE);
     new Int32Array(data)[0] = wrap ? 1 : 0;
@@ -302,12 +310,24 @@ export class LightSolver {
     this.device.queue.writeBuffer(this.frameUniforms, 0, data);
   }
 
-  encode(encoder: GPUCommandEncoder): void {
+  /**
+   * Solve. The rays along x and those along y have nothing to do with each other
+   * but that their light is added up at the end, so with `alternate` only one kind
+   * is solved, in turns, and the other's half is a frame old. Both are when there is
+   * no such half: the rays were made anew, or `stale` says the last is about
+   * something else.
+   */
+  encode(encoder: GPUCommandEncoder, alternate = false): void {
+    const only = alternate && !this.stale ? this.turn : null;
+    this.stale = false;
+    this.turn = 1 - this.turn;
+
     const pass = encoder.beginComputePass({
       label: 'light-solve',
       timestampWrites: timestampWrites('light-solve'),
     });
     for (const step of this.steps) {
+      if (only !== null && step.axis !== only) continue;
       if (step.wrapOnly && !this.wrap) continue;
       pass.setPipeline(this.pipelines[step.entryPoint]);
       pass.setBindGroup(0, step.group);

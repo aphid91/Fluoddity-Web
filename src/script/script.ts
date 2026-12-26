@@ -162,7 +162,7 @@ export const SCRIPT_PREFS: readonly PreferenceKey[] = [
   'trailsAlwaysShow',
   'wallsStrength',
   'trailsStrength',
-  ...LIGHT_FIELDS.filter((f) => f !== 'lightQuality'),
+  ...LIGHT_FIELDS.filter((f) => f !== 'lightQuality' && f !== 'lightAlternate'),
 ];
 
 /** Of those, the ones that travel with a script nobody touched them in. */

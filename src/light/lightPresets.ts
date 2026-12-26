@@ -5,8 +5,8 @@
  * in one `localStorage` record that the studio and Fluoddity Sand share. They
  * are not preferences: restoring the preference defaults leaves them alone.
  *
- * The built-in ones say nothing about Light Quality, which is about the machine
- * rather than the look. The user's own record everything.
+ * The built-in ones say nothing about Light Quality or Alternate Sweeps, which are
+ * about the machine rather than the look. The user's own record everything.
  */
 
 import {
@@ -41,7 +41,7 @@ export const MAX_NAME_LENGTH = 40;
 export const LIGHT_PRESETS_KEY = 'fluoddity.lightPresets';
 
 function builtIn(name: string, changes: LightPresetSettings = {}): LightPreset {
-  const { lightQuality: _, ...look } = lightFieldsOf(DEFAULT_PREFERENCES);
+  const { lightQuality: _q, lightAlternate: _a, ...look } = lightFieldsOf(DEFAULT_PREFERENCES);
   return { name, settings: { ...look, ...changes } };
 }
 

@@ -325,10 +325,16 @@ fn bounce(@builtin(global_invocation_id) gid: vec3u) {
     vectors[i] = vec4f(vectors[i].xy, vectors[i].zw * sqrt(before / max(scene[i].x, 1e-9)));
 }
 
+/// The light at a pixel: a half from each of the solve's two passes.
+fn solved(i: i32) -> vec4f { return result[i] + result[i + u.grid.x * u.grid.y]; }
+fn solved_outside(i: i32) -> vec4f {
+    return outside_result[i] + outside_result[i + u.grid.x * u.grid.y];
+}
+
 /// `fixed` is what the static lights bring, in rgb, and how bright that is.
 fn finish_pixel(pixel: vec2i, i: i32, fixed: vec4f) {
     // Fluence runs to 2 pi times the source; stored so that 1 is "surrounded".
-    let light = result[i].xyz / (2.0 * PI);
+    let light = solved(i).xyz / (2.0 * PI);
 
     // How bright it has been here lately, for particles that glow by the light
     // they are in. Over a second or so, because that is a loop: with no delay in
@@ -353,13 +359,13 @@ fn outside_light(at: vec2f) -> vec4f {
 fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
-    finish_pixel(vec2i(gid.xy), i, outside_light(outside_result[i].xy));
+    finish_pixel(vec2i(gid.xy), i, outside_light(solved_outside(i).xy));
 }
 
 /// `fixed` as fog shows it. The solve works that out for how bright the light is,
 /// and its colour goes along.
 fn show_fog(pixel: vec2i, i: i32, fixed: vec3f) {
-    let light = result[i] / (2.0 * PI);
+    let light = solved(i) / (2.0 * PI);
     let color = max(yc_to_rgb(light.xyz * (light.w / max(light.x, 1e-9))), vec3f(0.0));
     let amount = u.look.y * fog_amount(vectors[i].xy);
     textureStore(fog_out, pixel, vec4f(amount * (color + fixed), 1.0));
@@ -377,6 +383,6 @@ fn finish_fog(@builtin(global_invocation_id) gid: vec3u) {
 fn finish_lit_fog(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let i = i32(gid.y) * u.grid.x + i32(gid.x);
-    finish_pixel(vec2i(gid.xy), i, outside_light(outside_result[i].xy));
-    show_fog(vec2i(gid.xy), i, outside_light(outside_result[i].zw).rgb);
+    finish_pixel(vec2i(gid.xy), i, outside_light(solved_outside(i).xy));
+    show_fog(vec2i(gid.xy), i, outside_light(solved_outside(i).zw).rgb);
 }

@@ -1695,6 +1695,14 @@ pixel, about a quarter of the work, so it should be somewhat faster now.
 Memory is about 23 MB at 256² and four times that per step. The Bar and the Sun, and
 Bounce Light, have not been timed on a real GPU.
 
+**Alternate Sweeps** solves the rays along x one frame and those along y the next, in
+half the time. Nothing passes between the two but that their light is added, so
+`result` keeps a half from each and the old one is simply added again. Half the light
+is therefore a frame old, which a fast lamp shows as a slight shimmer and a still scene
+not at all. Both are solved when an old half would be wrong (`LightSolver.stale`: after
+a reset, another view, new rays), and always for a video. Auto does it when a solve
+would take over a quarter of a frame, by the same timing that picks the quality.
+
 The light is solved once per displayed frame, whatever Motion Blur is. **Light
 Every Sample**, in the Recording Controls, solves it for each blur sample instead.
 The per-frame rates (Afterglow, the ranks, `memory`) are then spread over the

@@ -489,11 +489,11 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
     }
     let i = grid_index(col, row);
     let fluence = (light + own * scene[i].xyz) / ARRIVING_SCALE;
-    // The second pass adds to the first.
-    let before = select(vec4f(0.0), result[i], params.level.y == 1);
-    result[i] = before + vec4f(fluence, shown / ARRIVING_SCALE);
+    // Each pass keeps its own half of the light, one after the other, so that either
+    // can be left as it was: see `encode` in lightSolver.ts.
+    let half = i + params.level.y * rows() * cols();
+    result[half] = vec4f(fluence, shown / ARRIVING_SCALE);
     if (OUTSIDE) {
-        let last = select(vec4f(0.0), outside_result[i], params.level.y == 1);
-        outside_result[i] = last + vec4f(beyond, beyond_shown) / ARRIVING_SCALE;
+        outside_result[half] = vec4f(beyond, beyond_shown) / ARRIVING_SCALE;
     }
 }

@@ -331,6 +331,7 @@ export const DROPDOWN_MODES = {
   ],
   // Resolutions of the light grid. `LIGHT_RESOLUTIONS` in light/lightMath.ts has
   // the numbers, in this order.
+  lightAlternate: ['Auto', 'Off', 'On'],
   lightQuality: ['Auto', 'Very Low (128)', 'Low (256)', 'Medium (512)', 'High (1024)'],
 } as const;
 
@@ -1194,6 +1195,21 @@ export const SETTINGS: readonly Setting[] = [
       'picks one your GPU can keep up with.',
     group: 'Light',
     options: DROPDOWN_MODES.lightQuality,
+  }),
+  setting({
+    field: 'lightAlternate',
+    label: 'Alternate Sweeps',
+    tier: ADVANCED,
+    source: PREFS,
+    kind: CHOICE,
+    lo: 0,
+    hi: 2,
+    help:
+      '(Light View) Works out half of the light each frame, in turns, which takes about ' +
+      'half as long. Fast lamps may shimmer slightly. Auto does it when the light would ' +
+      'otherwise take more than a quarter of a frame. Videos always get all of it.',
+    group: 'Light',
+    options: DROPDOWN_MODES.lightAlternate,
   }),
   setting({
     field: 'lightSignal',
