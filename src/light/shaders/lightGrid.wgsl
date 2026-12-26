@@ -50,7 +50,7 @@
 @group(0) @binding(16) var<storage, read_write> bodies : array<atomic<i32>>;
 // Fluence of the Bar and of the Sun, which have no colour in the solve.
 @group(0) @binding(17) var<storage, read> outside_result : array<vec4f>;
-// The light that the needles of Trail Fog catch, in an average trail's worth.
+// The light that the needles of Trail Fog catch, times its density.
 @group(0) @binding(18) var fog_out : texture_storage_2d<rgba16float, write>;
 @group(0) @binding(19) var fog_texture : texture_2d<f32>;
 
@@ -251,7 +251,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     var flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy;
-    if (u.look.x > 0.0) {
+    if (u.fog.x > 0.0) {
         // One look would miss trails finer than a pixel of the grid, which hardly
         // shows in how they turn a hue, and in fog leaves gaps.
         flow = vec2f(0.0);
@@ -317,7 +317,7 @@ fn bounce(@builtin(global_invocation_id) gid: vec3u) {
 fn bounce_fog(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
     let caught = textureSampleLevel(fog_texture, light_sampler, on_light(pixel_uv(gid.xy)), 0.0).rgb;
-    give_back(gid.xy, u.look.x * caught);
+    give_back(gid.xy, FOG_EXTINCTION * caught);
 }
 
 /// `caught` is what fog adds: light stopped per world unit, as `matter * light` is.
@@ -384,7 +384,7 @@ fn finish_lit(@builtin(global_invocation_id) gid: vec3u) {
 fn show_fog(pixel: vec2i, i: i32, fixed: vec3f) {
     let light = solved(i) / (2.0 * PI);
     let color = max(yc_to_rgb(light.xyz * (light.w / max(light.x, 1e-9))), vec3f(0.0));
-    textureStore(fog_out, pixel, vec4f(fog_amount(vectors[i].xy) * (color + fixed), 1.0));
+    textureStore(fog_out, pixel, vec4f(fog_density(vectors[i].xy, u.fog.xyz) * (color + fixed), 1.0));
 }
 
 @compute @workgroup_size(8, 8)

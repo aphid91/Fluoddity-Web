@@ -1630,7 +1630,10 @@ The trail field as a medium of fine needles, in the same solve as everything els
   given back is what the needles caught, not the light going by, or light running along
   them would be made more of each solve and grow for ever. Needles that sent light on a
   particular way would need the directions it came from kept to the next solve.
-- Thickness is in average trails, as Hue Drag is, and levels off at ten. Four looks a
+- **Density is `fog * strength ^ response`, levelling off at Fog Level-Off** (`fog_density`),
+  strength being in average trails as for Hue Drag. The level is a density, not so many
+  times Trail Fog, so more fog widens the halos and leaves the cores as they were. Trail
+  Fog goes to 1000 because a halo is a trail a hundredth of the average or less. Four looks a
   pixel, or trails finer than the grid leave gaps. It is left out of Crowding.
 - **Off means free**: `FOG` is a pipeline constant like `OUTSIDE`, and the solve is the
   same to the bit. On, it took 6% longer in software rendering.

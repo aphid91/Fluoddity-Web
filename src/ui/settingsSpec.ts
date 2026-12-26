@@ -1133,12 +1133,46 @@ export const SETTINGS: readonly Setting[] = [
     tier: BASIC,
     source: PREFS,
     kind: GATED,
-    hi: 4.0,
+    hi: 1000.0,
     gateOn: 1.0,
+    // Halos are faint trails, far below the average, and want hundreds.
+    curve: 5.0,
     help:
-      '(Light View) Makes the trails a fog, thicker where they are stronger. It holds ' +
-      'light back, and shows where light falls on it.',
+      '(Light View) Makes the trails a fog. It holds light back, and shows where light ' +
+      'falls on it. High values bring out faint trails as wide halos, while Fog ' +
+      'Level-Off keeps strong ones from getting any thicker.',
     group: 'Light',
+  }),
+  setting({
+    field: 'lightFogLimit',
+    label: 'Fog Level-Off',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.02,
+    hi: 100.0,
+    curve: 4.0,
+    help:
+      '(Light View) The density fog levels off at, however strong the trail. Lower it ' +
+      'if the fog among the particles is washed out.',
+    group: 'Light',
+    revealsOn: 'lightFog',
+  }),
+  setting({
+    field: 'lightFogResponse',
+    label: 'Fog Response',
+    tier: BASIC,
+    source: PREFS,
+    kind: SLIDER,
+    lo: 0.2,
+    hi: 4.0,
+    curve: 2.0,
+    help:
+      '(Light View) How sharply fog thickens with the strength of the trail. At 1 it is ' +
+      'in proportion. Lower evens it out, so that faint trails count for more; higher ' +
+      'keeps it to the strongest.',
+    group: 'Light',
+    revealsOn: 'lightFog',
   }),
   setting({
     field: 'lightFogGrain',

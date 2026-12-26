@@ -11,7 +11,7 @@ import { strFromU8, strToU8, unzlibSync, zlibSync } from 'fflate';
 import { CAMERA_MODES, MAX_ZOOM, MIN_ZOOM } from '../camera/cameraState.ts';
 import { fromDocument, toDocument } from '../config/persistence.ts';
 import { makeSimulationConfig, makeWorldSettings } from '../particleSystem/config.ts';
-import { coerce } from '../prefs/preferences.ts';
+import { coerce, upgradeLight } from '../prefs/preferences.ts';
 import { BRUSH_MODES, FIELD_LAYERS } from '../strafeField/fieldLayer.ts';
 import { CHOICE, INT } from '../ui/settingsSpec.ts';
 import {
@@ -272,7 +272,8 @@ export function readScript(raw: unknown): Script | null {
   const values = readValues(start['values']);
   const rawLook = isObject(raw['look']) ? raw['look'] : {};
   const prefs: Record<string, number | boolean> = { ...DEFAULT_LOOK.prefs };
-  for (const [f, v] of Object.entries(isObject(rawLook['prefs']) ? rawLook['prefs'] : {})) {
+  const saved = upgradeLight(isObject(rawLook['prefs']) ? rawLook['prefs'] : {});
+  for (const [f, v] of Object.entries(saved)) {
     const value = readValue(`p.${f}`, v);
     if (Object.hasOwn(prefs, f) && value !== null && typeof value !== 'object') prefs[f] = value;
   }

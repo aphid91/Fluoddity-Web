@@ -35,7 +35,7 @@ const RAY_BYTES = {
   outside: { kept: 16, other: 12, arriving: 20 },
 } as const;
 const PARAMS_SIZE = 48;
-const FRAME_SIZE = 32;
+const FRAME_SIZE = 48;
 
 const ENTRY_POINTS = ['up', 'around', 'down', 'gather'] as const;
 type EntryPoint = (typeof ENTRY_POINTS)[number];
@@ -156,7 +156,7 @@ export class LightSolver {
     this.outsideResult = make('outside-result', pixels * 32);
     this.frameUniforms = make('frame', FRAME_SIZE, UNIFORM | COPY_DST);
     this.buildRays(false);
-    this.setFrame(false, [0, 0, 0, 0]);
+    this.setFrame(false, [0, 0, 0, 0, 0, 1, 1, 0]);
   }
 
   /**

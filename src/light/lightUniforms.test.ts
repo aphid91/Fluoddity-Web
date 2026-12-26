@@ -44,7 +44,7 @@ test('every lane lands where the struct says', () => {
   assert.deepEqual([...f32.slice(0, 7)], [1600, 900, 800, 600, 0.25, -0.5, 3]);
   assert.deepEqual([...i32.slice(8, 12)], [512, 256, 300000, 1]);
   assert.equal(f32[15], 7);
-  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[56 + i], v));
+  [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].forEach((v, i) => close(f32[60 + i], v));
   assert.deepEqual([...f32.slice(LIGHT_SHIFT_OFFSET / 4, 56)], [0.25, -0.25, 0.125, 0]);
   assert.equal(f32[47], 1);
   const s = {

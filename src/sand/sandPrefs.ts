@@ -1374,6 +1374,8 @@ function paramsFor(setting: Setting): Record<string, unknown> {
     return params;
   }
   params['min'] = setting.lo;
+  // Too wide for a straight slider, which these are here. A box to drag or type in.
+  if (setting.source === PREFS && setting.curve !== 1) return params;
   params['max'] = setting.hi;
   if (setting.kind === INT) params['step'] = 1;
   return params;

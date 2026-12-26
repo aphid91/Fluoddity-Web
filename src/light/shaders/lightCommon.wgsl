@@ -25,8 +25,7 @@ struct LightUniforms {
     // x: haze, extinction per world unit   y: a particle's shadow, in widths of
     // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
     medium     : vec4f,
-    // x: extinction per world unit of an average trail's fog, 0 for none
-    // y: how brightly that shows   z: glow of walls
+    // xy: reserved   z: glow of walls
     // w: sprite size
     look       : vec4f,
     // The two signals, SIGNAL_*, and how many bands each spans: x with y, z with w
@@ -55,6 +54,9 @@ struct LightUniforms {
     // solve   zw: in the last one, whose light is still being read. See `jitters`
     // in lightMath.ts.
     shift      : vec4f,
+    // xyz: Trail Fog, as `fog_density` has it, x being 0 for none   w: how brightly
+    // it shows
+    fog        : vec4f,
     swatches   : array<vec4f, 40>,   // see CamBrushUniforms
 }
 

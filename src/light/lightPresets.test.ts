@@ -160,3 +160,11 @@ test('a drifting preset keeps its name as it drifts', () => {
   const still = lightFieldsOf(DEFAULT_PREFERENCES);
   assert.equal(presets.nameOf({ ...still, lightOffset: 0.3 }), CUSTOM_NAME);
 });
+
+test('fog from before it had a level-off keeps the one it had', () => {
+  const load = (settings: object) =>
+    loadLightPresets(fakeStorage(JSON.stringify([{ name: 'Old', settings }])))[0]!.settings;
+  assert.equal(load({ lightFog: 1.5 }).lightFogLimit, 15);
+  assert.equal(load({ lightFog: 1.5, lightFogLimit: 2 }).lightFogLimit, 2);
+  assert.equal(load({ lightFog: 0 }).lightFogLimit, DEFAULT_PREFERENCES.lightFogLimit);
+});

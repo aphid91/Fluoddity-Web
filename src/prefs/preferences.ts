@@ -168,8 +168,14 @@ export interface Preferences {
   readonly lightShadows: number;
   /** How much of the last frame's lamps and shadows linger into this one. */
   readonly lightAfterglow: number;
-  /** Trails as a medium: how thick, which way its needles lie, how brightly it shows. */
+  /**
+   * Trails as a medium: its density in an average trail; the power of a trail's
+   * strength that goes by; the density it levels off at; which way its needles lie;
+   * how brightly it shows.
+   */
   readonly lightFog: number;
+  readonly lightFogResponse: number;
+  readonly lightFogLimit: number;
   readonly lightFogGrain: number;
   readonly lightFogGlow: number;
   /** An INDEX into `DROPDOWN_MODES.lightQuality`. Zero is Auto. */
@@ -532,6 +538,8 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   lightShadows: 0.5,
   lightAfterglow: 0.6,
   lightFog: 0,
+  lightFogResponse: 1.0,
+  lightFogLimit: 10,
   lightFogGrain: 0.6,
   lightFogGlow: 1.0,
   lightQuality: 0,
@@ -649,6 +657,8 @@ export const PREFERENCE_KINDS = {
   lightShadows: 'float',
   lightAfterglow: 'float',
   lightFog: 'float',
+  lightFogResponse: 'float',
+  lightFogLimit: 'float',
   lightFogGrain: 'float',
   lightFogGlow: 'float',
   lightQuality: 'int',
@@ -743,14 +753,18 @@ export function coerce(key: PreferenceKey, value: unknown): number | boolean | n
 /**
  * Light settings as first stored, under the names they have now. Glow was the
  * root of the lit fraction, and Lamps had the first two of today's signals, the
- * second of which was all or nothing. The Tint was a hue and a saturation.
+ * second of which was all or nothing. The Tint was a hue and a saturation. Trail Fog
+ * levelled off at ten times its density in an average trail.
  */
 export function upgradeLight(
   stored: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
   const { lightGlow, lightLamps, lightTintHue, lightTintSaturation, ...rest } = stored;
   const tinted = typeof lightTintHue === 'number' || typeof lightTintSaturation === 'number';
+  const { lightFog, lightFogLimit } = rest;
+  const limited = lightFogLimit !== undefined || typeof lightFog !== 'number' || lightFog <= 0;
   return {
+    ...(limited ? {} : { lightFogLimit: 10 * lightFog }),
     ...(typeof lightGlow === 'number' ? { lightRatio: lightGlow * lightGlow } : {}),
     ...(lightLamps === undefined ? {} : { lightSignal: lightLamps }),
     ...(lightLamps === 1 ? { lightSoftness: 0 } : {}),

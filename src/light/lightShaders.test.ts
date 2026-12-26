@@ -135,7 +135,7 @@ test('light that goes on bouncing always dies away', () => {
   // Eased along with the scene it is added to, or it would pile up in Afterglow.
   assert.match(grid, /MAX_ALBEDO \* u\.finish\.y \* u\.finish\.x \* \(matter \* light \+ caught\)/);
   // And fog only gives back what it stops, not what slips by.
-  assert.match(grid, /give_back\(gid\.xy, u\.look\.x \* caught\)/);
+  assert.match(grid, /give_back\(gid\.xy, FOG_EXTINCTION \* caught\)/);
 });
 
 test('a beam leaves each end of a step the way that end faces', () => {

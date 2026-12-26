@@ -113,11 +113,8 @@ test('Trail Stiffness is the inverted one, and it flips the ends', () => {
   assert.equal(shown(setting, setting.gateBase), 0.0);
 });
 
-test('Hazard Rate is the curved one, and its travel is cubed', () => {
-  const curved = SETTINGS.filter((s) => s.curve !== 1);
-  assert.equal(curved.length, 1);
-  const setting = curved[0]!;
-  assert.equal(setting.field, 'hazardRate');
+test('the travel of Hazard Rate is cubed', () => {
+  const setting = SETTINGS.find((s) => s.field === 'hazardRate')!;
   assert.equal(setting.curve, 3.0);
   // Halfway along the bar is 1/8 of the range, not half -- which is the whole
   // point: everything usable lives in the bottom few percent.

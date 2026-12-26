@@ -40,7 +40,7 @@ fn fs_air_fog(in: FsQuadVsOut) -> @location(0) vec4f {
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0, 0.0, 0.0, 1.0); }
     let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).rgb;
     let fog = textureSampleLevel(fog_texture, light_sampler, on_light(uv), 0.0).rgb;
-    return vec4f(u.light.y * light + u.look.y * fog, 1.0);
+    return vec4f(u.light.y * light + u.fog.w * fog, 1.0);
 }
 
 struct SpriteOut {

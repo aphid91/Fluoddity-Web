@@ -62,9 +62,10 @@ struct Params {
 }
 struct Frame {
     world : vec4i,   // x: 1 when the world wraps   yzw: reserved
-    // xy: radians of hue a pixel step turns in x and in y   z: extinction per
-    // world unit of the fog   w: its grain. All in an average trail.
+    // xy: radians of hue a pixel step turns in x and in y, in an average trail
+    // z: grain of the fog   w: reserved
     trail : vec4f,
+    fog   : vec4f,   // xyz: as `fog_density` has it   w: reserved
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
@@ -208,7 +209,7 @@ fn write_arriving(index: i32, v: Arriving) {
 fn across_needles(trail: vec2f, d: vec2f) -> f32 {
     let along = dot(trail, d);
     let cos2 = 2.0 * along * along / max(dot(trail, trail), 1e-20) - 1.0;
-    return 1.0 - frame.trail.w * select(0.0, cos2, dot(trail, trail) > 1e-20);
+    return 1.0 - frame.trail.z * select(0.0, cos2, dot(trail, trail) > 1e-20);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +264,7 @@ fn half_step(col: i32, rise: i32, row: i32) -> Half {
     var needles = 1.0;
     if (FOG) {
         needles = across_needles(v.xy, ahead);
-        density += frame.trail.z * fog_amount(v.xy) * needles;
+        density += FOG_EXTINCTION * fog_density(v.xy, frame.fog.xyz) * needles;
     }
     let share = s.w / max(density, 1e-9);
     let depth = max(density * length * params.shape.z, 1e-6);

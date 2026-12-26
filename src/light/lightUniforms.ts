@@ -51,8 +51,11 @@ export interface LightSettings {
   readonly shadows: number;
   /** 0..1: how much of the last frame's lamps and shadows linger. */
   readonly afterglow: number;
-  /** Trail Fog: how thick, 0 being off; -1..1, across the trails to along; how bright. */
+  /** Trail Fog: its density in an average trail, 0 being off. */
   readonly fog: number;
+  /** The power of a trail's strength that it goes by, and the density it levels off at. */
+  readonly fogResponse: number;
+  readonly fogLimit: number;
   readonly fogGrain: number;
   readonly fogGlow: number;
   /** An index into `DROPDOWN_MODES.lightQuality`; see `resolutionFor`. */
@@ -121,6 +124,8 @@ export function lightSettingsFrom(prefs: Preferences): LightSettings {
     shadows: prefs.lightShadows,
     afterglow: prefs.lightAfterglow,
     fog: prefs.lightFog,
+    fogResponse: prefs.lightFogResponse,
+    fogLimit: prefs.lightFogLimit,
     fogGrain: prefs.lightFogGrain,
     fogGlow: prefs.lightFogGlow,
     quality: prefs.lightQuality,
@@ -157,7 +162,7 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
 }
 
 /**
- * `LightUniforms` -- 864 bytes. What the lanes are is in lightCommon.wgsl.
+ * `LightUniforms` -- 880 bytes. What the lanes are is in lightCommon.wgsl.
  *
  *   canvas_res : vec4f      offset 0    the View block, as cameraUniforms.ts
  *   camera     : vec4f      offset 16
@@ -173,11 +178,12 @@ export function lightSettingsDiffer(a: Preferences, b: Preferences): boolean {
  *   bar        : vec4f      offset 176
  *   sun        : vec4f      offset 192
  *   shift      : vec4f      offset 208
- *   swatches   : vec4f[40]  offset 224
+ *   fog        : vec4f      offset 224
+ *   swatches   : vec4f[40]  offset 240
  */
 /** Where `shift` is, which is written again before every jittered solve. */
 export const LIGHT_SHIFT_OFFSET = 208;
-export const LIGHT_UNIFORM_SIZE = 224 + CAM_BRUSH_SWATCH_COUNT * 16;
+export const LIGHT_UNIFORM_SIZE = 240 + CAM_BRUSH_SWATCH_COUNT * 16;
 
 /**
  * Extinction of the air, per world unit. Never zero: in a Wrap world the haze
@@ -194,9 +200,7 @@ export function hazeDensity(haze: number): number {
  */
 const FULL_SHADOW = 0.3;
 
-/** Extinction of Trail Fog where trails are average, per world unit. */
-const FULL_FOG = 3;
-/** How brightly that shows the light in it: about as air does at its default. */
+/** How brightly fog of density 1 shows the light in it: about as air does at its default. */
 const FULL_FOG_GLOW = 0.35;
 
 /** Extinction of a solid wall, per world unit: even a thin stroke is opaque. */
@@ -269,20 +273,25 @@ export interface LightUniformInputs {
 
 /**
  * What the solve makes of trails, all in an average one: radians of hue a pixel
- * step turns in x and in y, then the extinction and the grain of Trail Fog.
+ * step turns in x and in y, then the grain of Trail Fog; then what the shader's
+ * `fog_density` takes.
  */
 export function trailUniforms(
   settings: LightSettings,
   grid: LightGrid,
   canvasSize: readonly [number, number],
-): readonly [number, number, number, number] {
+): readonly [x: number, y: number, ...fog: number[]] {
   const [halfWidth, halfHeight] = worldHalfExtent(canvasSize);
   const drag = FULL_HUE_DRAG * settings.hueDrag;
   return [
     (drag * 2 * halfWidth) / grid.width,
     (drag * 2 * halfHeight) / grid.height,
-    FULL_FOG * settings.fog,
     settings.fogGrain,
+    0,
+    settings.fog,
+    settings.fogResponse,
+    settings.fogLimit,
+    0,
   ];
 }
 
@@ -307,8 +316,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   );
   f32.set(
     [
-      FULL_FOG * settings.fog,
-      FULL_FOG_GLOW * settings.fog * settings.fogGlow,
+      0,
+      0,
       settings.wallGlow,
       SPRITE_SIZE * settings.size,
     ],
@@ -343,6 +352,10 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   f32.set(rgbOf(settings.sunColor).map((v) => v * settings.sun), 48);
   f32[47] = inputs.comesRound ? 1 : 0;
   f32.set(inputs.shift, LIGHT_SHIFT_OFFSET / 4);
-  writeSwatches(f32, 56, inputs.swatches);
+  f32.set(
+    [settings.fog, settings.fogResponse, settings.fogLimit, FULL_FOG_GLOW * settings.fogGlow],
+    56,
+  );
+  writeSwatches(f32, 60, inputs.swatches);
   return buffer;
 }

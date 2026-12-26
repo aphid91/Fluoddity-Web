@@ -260,13 +260,13 @@ test('the two non-default gate bases are the ones the desktop records', () => {
   assert.equal(byLabel('Trail Stiffness').inverted, true);
 });
 
-test('the curved control is Hazard Rate, cubed', () => {
-  // The only entry with a non-linear slider. Its travel shape is what makes the
-  // bottom few percent usable, and Step 10 needs it to still be here.
+test('the curved controls are Hazard Rate, cubed, and what shapes Trail Fog', () => {
+  // Their travel is what makes the bottom few percent usable.
   const curved = SETTINGS.filter((s) => s.curve !== 1.0);
-  assert.equal(curved.length, 1);
-  assert.equal(curved[0]!.label, 'Hazard Rate');
-  assert.equal(curved[0]!.curve, 3.0);
+  assert.deepEqual(
+    curved.map((s) => [s.field, s.curve]),
+    [['hazardRate', 3], ['lightFog', 5], ['lightFogLimit', 4], ['lightFogResponse', 2]],
+  );
 });
 
 test('disruptive settings are typed inputs, not sliders', () => {
