@@ -1135,7 +1135,7 @@ export const SETTINGS: readonly Setting[] = [
     kind: GATED,
     hi: 1000.0,
     gateOn: 1.0,
-    // Halos are faint trails, far below the average, and want hundreds.
+    // Halos are faint trails, far below an ordinary one, and want hundreds.
     curve: 5.0,
     help:
       '(Light View) Makes the trails a fog. It holds light back, and shows where light ' +
@@ -1254,9 +1254,9 @@ export const SETTINGS: readonly Setting[] = [
     lo: 0,
     hi: 15,
     help:
-      '(Light View) What about a particle decides whether it glows. Most are ' +
-      'measured as a rank among all particles, so the bands always hold equal ' +
-      'shares. Light Received is a loop: lamps change the light that chooses the ' +
+      '(Light View) What about a particle decides whether it glows. Each is ' +
+      'measured on a fixed scale, so what happens elsewhere in the world makes no ' +
+      'difference. Light Received is a loop: lamps change the light that chooses the ' +
       'lamps.',
     group: 'Light Emitters',
     options: DROPDOWN_MODES.lightSignal,
@@ -1268,8 +1268,8 @@ export const SETTINGS: readonly Setting[] = [
     source: PREFS,
     kind: SLIDER,
     help:
-      '(Light View) The lit part of each band, and so how many particles are ' +
-      'lamps. At the top, everything is lit.',
+      '(Light View) The lit part of each band: how weak a signal is still enough to ' +
+      'glow. How many particles that is depends on them. At the top, everything is lit.',
     group: 'Light Emitters',
   }),
   setting({

@@ -29,6 +29,8 @@ const INPUTS: LightUniformInputs = {
   ],
   settings: lightSettingsFrom(DEFAULT_PREFERENCES),
   running: true,
+  cohorts: 64,
+  configs: 3,
   solves: 1,
   shift: [0.25, -0.25, 0.125, 0] as const,
   comesRound: true,
@@ -59,7 +61,7 @@ test('every lane lands where the struct says', () => {
   const styled = new Float32Array(packLightUniforms({ ...INPUTS, settings: s }));
   const expected: Record<number, number[]> = {
     20: [4, 3, 5, -2], 24: [0.25, 0.3, 0.4, 0.5], 28: [2, 0.6, Math.PI, 1.5],
-    16: [0, 0, 1.1], 34: [0.7], 36: [1, 0, 0.2, 0.1], 40: [0.25, 0.9], 43: [-0.35], 44: [6, 0, 0], 48: [0, 0.5, 0],
+    16: [64, 3, 1.1], 34: [0.7], 36: [1, 0, 0.2, 0.1], 40: [0.25, 0.9], 43: [-0.35], 44: [6, 0, 0], 48: [0, 0.5, 0],
   };
   for (const [at, values] of Object.entries(expected)) {
     values.forEach((v, i) => close(styled[Number(at) + i], v));
@@ -96,7 +98,7 @@ test('solving more often leaves the averages lasting as long', () => {
   const settings = { ...INPUTS.settings, afterglow: 0.8 };
   const lanes = (solves: number): Float32Array =>
     new Float32Array(packLightUniforms({ ...INPUTS, settings, solves }));
-  for (const lane of [7, 40, 42]) {
+  for (const lane of [40, 42]) {
     const kept = 1 - lanes(1)[lane]!;
     assert.ok(kept > 0 && kept < 1);
     close((1 - lanes(60)[lane]!) ** 60, kept);

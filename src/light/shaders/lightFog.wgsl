@@ -3,9 +3,9 @@
 /// Extinction per world unit of fog of density 1.
 const FOG_EXTINCTION : f32 = 3.0;
 
-/// The density of the fog where the trail is this strong, in average trails.
+/// The density of the fog where the trail is this strong, in ordinary trails.
 ///
-/// `fog` is x: density in an average trail   y: response, the power of a trail's
+/// `fog` is x: density in an ordinary trail   y: response, the power of a trail's
 /// strength that it goes by   z: the density it levels off at. The last is not in
 /// proportion to the first, so that thickening the fog widens its halos and leaves
 /// what was already thick as it was.

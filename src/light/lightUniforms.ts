@@ -51,7 +51,7 @@ export interface LightSettings {
   readonly shadows: number;
   /** 0..1: how much of the last frame's lamps and shadows linger. */
   readonly afterglow: number;
-  /** Trail Fog: its density in an average trail, 0 being off. */
+  /** Trail Fog: its density in an ordinary trail, 0 being off. */
   readonly fog: number;
   /** The power of a trail's strength that it goes by, and the density it levels off at. */
   readonly fogResponse: number;
@@ -218,7 +218,7 @@ const MOON_ALPHA = 0.01;
 const SELECTED_MOONLIGHT = 0.75;
 
 /**
- * Radians of hue per world unit travelled along a trail of average strength, at
+ * Radians of hue per world unit travelled along a trail of ordinary strength (`ORDINARY_TRAIL`), at
  * Hue Drag 1. Large because light mostly crosses trails that cancel: this leaves
  * it turned by a few radians after half a world.
  */
@@ -240,13 +240,10 @@ const FULL_BAR = 3;
 /** How much of each frame's light goes into the slow average: about a second's. */
 const MEMORY = 0.03;
 
-/** How much of each frame's population goes into the ranks and the average trail. */
-const POPULATION = 0.04;
-
 /**
  * A fraction taken up per displayed frame, as the fraction for each of `solves`
  * equal steps that add up to it. So lighting every motion-blur sample leaves
- * Afterglow, and the other averages, lasting as long as they did.
+ * Afterglow, and the memory of Light Received, lasting as long as they did.
  */
 export function perSolve(perFrame: number, solves: number): number {
   return 1 - (1 - perFrame) ** (1 / solves);
@@ -261,6 +258,9 @@ export interface LightUniformInputs {
   readonly highlightedCohort: number;
   readonly swatches: readonly SwatchAppearance[];
   readonly settings: LightSettings;
+  /** See `LightFrame`. */
+  readonly cohorts: number;
+  readonly configs: number;
   /** Whether time is passing: see `LightFrame.running`. */
   readonly running: boolean;
   /** How many times the light is solved in this displayed frame. */
@@ -272,7 +272,7 @@ export interface LightUniformInputs {
 }
 
 /**
- * What the solve makes of trails, all in an average one: radians of hue a pixel
+ * What the solve makes of trails, all in an ordinary one: radians of hue a pixel
  * step turns in x and in y, then the grain of Trail Fog; then what the shader's
  * `fog_density` takes.
  */
@@ -302,7 +302,6 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   const i32 = new Int32Array(buffer);
 
   writeView(f32, view);
-  f32[7] = perSolve(POPULATION, solves);
   i32.set([grid.width, grid.height, inputs.entityCount, inputs.colorMode], 8);
   f32.set(
     [
@@ -316,8 +315,8 @@ export function packLightUniforms(inputs: LightUniformInputs): ArrayBuffer {
   );
   f32.set(
     [
-      0,
-      0,
+      Math.max(1, inputs.cohorts),
+      Math.max(1, inputs.configs),
       settings.wallGlow,
       SPRITE_SIZE * settings.size,
     ],

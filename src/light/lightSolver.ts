@@ -107,7 +107,7 @@ export class LightSolver {
   readonly grid: LightGrid;
   /** Per pixel: source colour as (Y, C), and extinction per world unit. */
   readonly scene: GPUBuffer;
-  /** Per pixel: the trail field, in average trails, then which way it shines. */
+  /** Per pixel: the trail field, in ordinary trails, then which way it shines. */
   readonly vectors: GPUBuffer;
   /** Per pixel: fluence, as (Y, C), then how brightly fog shows it. A half from each axis, to be added. */
   readonly result: GPUBuffer;

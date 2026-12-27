@@ -153,7 +153,7 @@ export interface Preferences {
   /** Slides the bands along; Drift does so by itself, in bands per second. */
   readonly lightOffset: number;
   readonly lightDrift: number;
-  /** The lit fraction of each band, and so of the population. */
+  /** The lit fraction of each band. How many particles are in it is up to them. */
   readonly lightRatio: number;
   /** How gradually a band ends, and how much the unlit glow all the same. */
   readonly lightSoftness: number;
@@ -169,7 +169,7 @@ export interface Preferences {
   /** How much of the last frame's lamps and shadows linger into this one. */
   readonly lightAfterglow: number;
   /**
-   * Trails as a medium: its density in an average trail; the power of a trail's
+   * Trails as a medium: its density in an ordinary trail; the power of a trail's
    * strength that goes by; the density it levels off at; which way its needles lie;
    * how brightly it shows.
    */
@@ -754,7 +754,7 @@ export function coerce(key: PreferenceKey, value: unknown): number | boolean | n
  * Light settings as first stored, under the names they have now. Glow was the
  * root of the lit fraction, and Lamps had the first two of today's signals, the
  * second of which was all or nothing. The Tint was a hue and a saturation. Trail Fog
- * levelled off at ten times its density in an average trail.
+ * levelled off at ten times its density in an ordinary trail.
  */
 export function upgradeLight(
   stored: Readonly<Record<string, unknown>>,

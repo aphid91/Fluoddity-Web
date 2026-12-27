@@ -944,6 +944,8 @@ export class Orchestrator implements CommandBus {
         wraps: this.system.wraps,
         field: this.strafeField.view(),
         running: !this.paused,
+        cohorts: Math.max(...this.project.configs.map((c) => c.cohorts)),
+        configs: this.project.configs.length,
         perSample: this.recorder?.settings.lightPerSample ?? false,
         jitter: this.recorder?.settings.lightJitter ?? false,
         recorded: this.recorder !== null,

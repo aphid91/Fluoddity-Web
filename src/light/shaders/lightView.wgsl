@@ -16,7 +16,6 @@
 @group(0) @binding(3) var light_sampler : sampler;
 @group(0) @binding(4) var<storage, read> entities : array<vec4f>;
 #include "entityLoad.wgsl"
-@group(0) @binding(5) var<storage, read> ranks : array<f32, RANK_WORDS>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
 @group(0) @binding(7) var fog_texture : texture_2d<f32>;
 

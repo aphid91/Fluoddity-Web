@@ -1745,6 +1745,7 @@ export class SandOrchestrator {
         wraps: this.system.wraps,
         field: this.field.view(),
         running: !this._paused,
+        ...this.palette.extent(),
         perSample: false,
         jitter: false,
         recorded: false,

@@ -378,6 +378,21 @@ export class Palette {
   }
 
   /**
+   * How far cohort numbers and slot numbers run among the loaded slots, for the
+   * Light view signals that are one or the other.
+   */
+  extent(): { readonly cohorts: number; readonly configs: number } {
+    let cohorts = 1;
+    let configs = 1;
+    this.slots.forEach((slot, i) => {
+      if (slot.config === null) return;
+      cohorts = Math.max(cohorts, slot.config.cohorts);
+      configs = i + 1;
+    });
+    return { cohorts, configs };
+  }
+
+  /**
    * Empty a swatch. The load menu's "None".
    *
    * REFUSES THE MASTER, which is the rule the menu enforces by hiding the

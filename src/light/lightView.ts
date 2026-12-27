@@ -54,6 +54,9 @@ export interface LightFrame {
   readonly field: GPUTextureView;
   /** Whether time is passing. */
   readonly running: boolean;
+  /** The most cohorts any config has, and how many configs: what those signals run up to. */
+  readonly cohorts: number;
+  readonly configs: number;
   /** Solve the light for every motion-blur sample, not just the frame's first. */
   readonly perSample: boolean;
   /** ... each with the grid in a different place, to smooth it out: see `jitters`. */
@@ -69,9 +72,7 @@ export interface LightFrame {
 
 interface Pipelines {
   readonly solver: SolverPipelines;
-  readonly survey: GPUComputePipeline;
   readonly splat: GPUComputePipeline;
-  readonly measure: GPUComputePipeline;
   readonly resolve: GPUComputePipeline;
   readonly finish: GPUComputePipeline;
   readonly air: GPURenderPipeline;
@@ -147,7 +148,6 @@ interface VariantGroups {
 
 /** The groups that read the canvas, of which there are two: `Camera.canvasGroups`. */
 interface CanvasGroups {
-  readonly survey: GPUBindGroup;
   readonly splat: GPUBindGroup;
   readonly resolve: GPUBindGroup;
   readonly sprites: GPUBindGroup;
@@ -171,25 +171,17 @@ const ALTERNATE_AUTO = 0;
 const ALTERNATE_ON = 2;
 /** One `shift`, in bytes. */
 const SHIFT_SIZE = 16;
-/** `STATS_WORDS` in lightCommon.wgsl, in bytes. */
-const STATS_SIZE = 516 * 4;
-/** `RANK_WORDS`, likewise. */
-const RANKS_SIZE = 514 * 4;
-/** `SURVEYED` in lightGrid.wgsl. */
-const SURVEYED = 65536;
 /** Grid the machine is timed at before Auto picks one. */
 const PROBE_RESOLUTION = 256;
 /** Words per pixel that `splat` adds into. */
 const DEPOSITS = 6;
-/** `@workgroup_size(256)` in lightGrid.wgsl's `survey` and `splat`. */
+/** `@workgroup_size(256)` in lightGrid.wgsl's `splat` and `colors`. */
 const SPLAT_WORKGROUP = 256;
 /** `@workgroup_size(8, 8)` in its two per-pixel kernels. */
 const PIXEL_WORKGROUP = 8;
 export class LightView {
   private readonly device: GPUDevice;
   private readonly uniforms: GPUBuffer;
-  private readonly stats: GPUBuffer;
-  private readonly ranks: GPUBuffer;
   private readonly sampler: GPUSampler;
 
   private loading: Promise<void> | null = null;
@@ -227,16 +219,6 @@ export class LightView {
       size: LIGHT_UNIFORM_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.stats = device.createBuffer({
-      label: 'light-stats',
-      size: STATS_SIZE,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    this.ranks = device.createBuffer({
-      label: 'light-ranks',
-      size: RANKS_SIZE,
-      usage: GPUBufferUsage.STORAGE,
-    });
     this.sampler = device.createSampler({
       label: 'light',
       magFilter: 'linear',
@@ -249,10 +231,6 @@ export class LightView {
   /**
    * Drop the light of the past before the next solve, whenever that comes: the
    * view may be closed when the world is reset, and opened later.
-   *
-   * The ranks and the average trail stay. They hold no light, only the scale
-   * signals are read on, and a population one step old is a poor one to set that
-   * by: its brains have hardly spoken, and it has laid no trails.
    */
   forget(): void {
     this.forgetting = true;
@@ -307,6 +285,8 @@ export class LightView {
         highlightedCohort: frame.highlightedCohort ?? -1,
         swatches: frame.swatchColors ?? [],
         settings: light.settings,
+        cohorts: light.cohorts,
+        configs: light.configs,
         running: light.running,
         solves,
         shift,
@@ -484,12 +464,6 @@ export class LightView {
       label: 'light-inject',
       timestampWrites: timestampWrites('light-inject'),
     });
-    inject.setPipeline(pipelines.survey);
-    inject.setBindGroup(0, groups.survey);
-    inject.dispatchWorkgroups(Math.ceil(Math.min(entityCount, SURVEYED) / SPLAT_WORKGROUP));
-    inject.setPipeline(pipelines.measure);
-    inject.setBindGroup(0, this.measureGroup(pipelines));
-    inject.dispatchWorkgroups(1);
     inject.setPipeline(pipelines.splat);
     inject.setBindGroup(0, groups.splat);
     inject.dispatchWorkgroups(Math.ceil(entityCount / SPLAT_WORKGROUP));
@@ -549,11 +523,9 @@ export class LightView {
         this.drawPipeline(view, vertex, fragment, blend);
       const add = { srcFactor: 'one', dstFactor: 'one', operation: 'add' } as const;
 
-      const [solver, survey, splat, measure, resolve, finish, air, sprites] = await Promise.all([
+      const [solver, splat, resolve, finish, air, sprites] = await Promise.all([
         createSolverPipelines(device, solve, false, false),
-        compute('survey'),
         compute('splat'),
-        compute('measure'),
         compute('resolve'),
         compute('finish'),
         draw('fullscreen_vs', 'fs_air'),
@@ -561,7 +533,7 @@ export class LightView {
       ]);
       await this.probe(solver);
       if (this.destroyed) return;
-      this.pipelines = { solver, survey, splat, measure, resolve, finish, air, sprites, grid, solve, view };
+      this.pipelines = { solver, splat, resolve, finish, air, sprites, grid, solve, view };
     } catch (err) {
       console.error(`Light view is unavailable: ${String(err)}`);
     }
@@ -770,28 +742,18 @@ export class LightView {
     if (known !== undefined) return known;
     const { sized, entities, field } = bound;
     const uniforms = { buffer: this.uniforms };
-    const stats = { buffer: this.stats };
-    const ranks = { buffer: this.ranks };
     // The last solve's light, for the signals that are about a particle's surroundings.
     const around = { 6: canvas, 7: this.sampler, 12: sized.views[0], 13: sized.views[1] };
     const groups: CanvasGroups = {
-      survey: this.group('light-survey', pipelines.survey, {
-        ...around,
-        0: uniforms,
-        1: { buffer: entities },
-        3: stats,
-      }),
       splat: this.group('light-splat', pipelines.splat, {
         ...around,
         0: uniforms,
         1: { buffer: entities },
         2: { buffer: sized.deposits },
-        14: ranks,
       }),
       resolve: this.group('light-resolve', pipelines.resolve, {
         0: uniforms,
         2: { buffer: sized.deposits },
-        3: stats,
         4: { buffer: sized.solver.scene },
         5: { buffer: sized.solver.vectors },
         6: canvas,
@@ -805,22 +767,11 @@ export class LightView {
         2: sized.views[1],
         3: this.sampler,
         4: { buffer: entities },
-        5: ranks,
         6: canvas,
       }),
     };
     bound.groups.set(canvas, groups);
     return groups;
-  }
-
-  private measured: GPUBindGroup | null = null;
-  private measureGroup(pipelines: Pipelines): GPUBindGroup {
-    this.measured ??= this.group('light-measure', pipelines.measure, {
-      0: { buffer: this.uniforms },
-      3: { buffer: this.stats },
-      14: { buffer: this.ranks },
-    });
-    return this.measured;
   }
 
   private group(
@@ -855,7 +806,5 @@ export class LightView {
     this.releaseSized();
     this.uniforms.destroy();
     this.shifts?.destroy();
-    this.stats.destroy();
-    this.ranks.destroy();
   }
 }

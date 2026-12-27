@@ -1565,12 +1565,19 @@ nothing about the light, and the sprites are sharp however coarse it is.
   Offset with time: the slider itself (`lightDrift.ts`), as Orbit does a static
   light's Angle. There is no hidden phase, so what a link carries is what is on screen.
   A slider being dragged or typed in waits. The full list is `SIGNAL_*` in `lightCommon.wgsl`.
-- **Most signals are ranks**, not values: raw scales are arbitrary and differ from
-  rule to rule. `survey` samples the population into a histogram, `measure` turns
-  that into a table of ranks, and every band then holds the same share of
-  particles, so Glow is the lit fraction whatever the signal. Comparing with the
-  average was tried first: one loud cohort raised it until nobody else could glow.
-  The table follows slowly, so a population that grows excited all at once flares.
+- **Every scale is fixed.** The simulation is local, so its light is too: nothing is
+  worked out about the whole population or canvas, and what happens far away changes
+  a particle only by the light that comes from it. (Signals used to be ranks among all
+  particles, and trails to be in averages of the canvas. One excited cohort then put
+  out everybody else's lamps.) A signal without a natural range goes through `level`,
+  which makes 0.5 of a constant, `TYPICAL_*`, measured over the presets. So Glow is
+  where the cut is, not what share is lit: a quiet world can go dark, and which
+  setting suits a rule is up to the rule. `lightShaders.test.ts` holds the shader to
+  having no buffer that could keep a statistic.
+- **They are in a world of size 1.** The same simulation in a larger world moves by
+  smaller steps and lays fainter trails, so both are multiplied by `world_side`.
+- **A band's very top is next to the next one's bottom**, so signals are held a little
+  inside 0..1, or the strongest of all would be half unlit.
 - **A selected cohort overrides all that**: it alone glows, and Moonlight is held at
   0.75 so the others stay in sight. That replaces the dimming Particles view does.
 - **Headlights** aim each lamp's light along its velocity, or behind it. A pixel
@@ -1579,10 +1586,9 @@ nothing about the light, and the sprites are sharp however coarse it is.
   by a third, which gave hardly a beam.) The total light stays the same to within
   a sixth. Beams are at least about 45 degrees wide, because the solver's shortest
   rays have eight directions. It adds about 6% to the solve, slider at zero or not.
-- **Light Received is a loop**: lamps change the light that chooses the lamps. Two
-  things keep it from strobing. It reads a slow average (`memory`), and that is the
-  ONLY delay: with ranks also following slowly the whole population pulsed. And
-  ties at zero are ranked by lot, or a dark world could never light itself.
+- **Light Received is a loop**: lamps change the light that chooses the lamps. What
+  keeps it from strobing is that it reads a slow average (`memory`).
+  And in the dark (`DARK`) it goes by lot, or a dark place could never light itself.
 - **Walls** painted in the strafe field are, at full Wall Opacity, as solid as the
   overlay shows them and whatever Shadows says. They are the field's `rg`, sampled
   on the grid, so a stroke thinner than a grid pixel lets some light by. The
@@ -1594,13 +1600,12 @@ nothing about the light, and the sprites are sharp however coarse it is.
   never zero (see the torus below).
 - **Hue Drag: the trail field turns the hue of light crossing it**, by the line
   integral of the field along the ray. Light going the other way turns the other
-  way. Trail strength varies tenfold between presets, so it is divided by its own
-  measured average.
+  way. The field is measured in ordinary trails, a constant (`ORDINARY_TRAIL`). Trail
+  strength varies tenfold between presets, so some want more or less of this than others.
 - **Afterglow** is how slowly the grid's scene follows the particles. Lamps and
   shadows are eased together, over a couple of frames by default, which also hides
   the blinking of particles on the edge of a band. A reset drops it (`forget`), and
-  the first solve afterwards is taken up whole. The ranks and the average trail are
-  kept: they are a scale to read signals on, not light.
+  the first solve afterwards is taken up whole.
 - **Bounce Light**: matter gives back some of the light that reached it last solve,
   in its own colour, so shadows fill in. One bounce a solve, and each feeds the
   next. It is a source like any other, eased with the rest of the scene. At most
@@ -1631,9 +1636,9 @@ The trail field as a medium of fine needles, in the same solve as everything els
   them would be made more of each solve and grow for ever. Needles that sent light on a
   particular way would need the directions it came from kept to the next solve.
 - **Density is `fog * strength ^ response`, levelling off at Fog Level-Off** (`fog_density`),
-  strength being in average trails as for Hue Drag. The level is a density, not so many
+  strength being in ordinary trails as for Hue Drag. The level is a density, not so many
   times Trail Fog, so more fog widens the halos and leaves the cores as they were. Trail
-  Fog goes to 1000 because a halo is a trail a hundredth of the average or less. Four looks a
+  Fog goes to 1000 because a halo is a trail a hundredth of an ordinary one or less. Four looks a
   pixel, or trails finer than the grid leave gaps. It is left out of Crowding.
 - **Off means free**: `FOG` is a pipeline constant like `OUTSIDE`, and the solve is the
   same to the bit. On, it took 6% longer in software rendering.
@@ -1710,7 +1715,7 @@ would take over a quarter of a frame, by the same timing that picks the quality.
 
 The light is solved once per displayed frame, whatever Motion Blur is. **Light
 Every Sample**, in the Recording Controls, solves it for each blur sample instead.
-The per-frame rates (Afterglow, the ranks, `memory`) are then spread over the
+The per-frame rates (Afterglow, `memory`) are then spread over the
 frame's solves by `perSolve`, so they last as long in the video either way.
 
 **Jitter Light Grid**, on unless unticked, then moves the grid by a fraction of a pixel

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { resolveIncludes } from '../../tools/wgslInclude.ts';
 import { DROPDOWN_MODES } from '../ui/settingsSpec.ts';
+import { BASE_CANVAS_DIM } from '../particleSystem/sizing.ts';
 import { CAM_BRUSH_SWATCH_COUNT } from '../camera/cameraUniforms.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,12 +84,21 @@ test('a wall blocks light where the overlay shows it as solid', () => {
 
 test('the signals are in the order of the dropdown', () => {
   const names = [...view.matchAll(/const (SIGNAL_\w+) : i32 = (\d+);/g)]
-    .filter((m) => m[1] !== 'SIGNAL_BINS')
     .map((m) => [m[1]!, Number(m[2])] as const);
   assert.deepEqual(names.map(([, i]) => i), DROPDOWN_MODES.lightSignal.map((_, i) => i));
   // Every one is read by the switch, but for the default.
   for (const [name] of names.slice(1)) assert.match(view, new RegExp(`case ${name}: \\{`));
   assert.equal(names[0]![0], 'SIGNAL_BRAIN_STRENGTH');
+});
+
+test('light is local: nothing about the whole population is worked out', () => {
+  // The simulation is local, so what one place looks like must not hang on what
+  // another is doing. The grids are one entry a pixel; a buffer of anything else
+  // that particles or pixels write is a statistic over all of them.
+  const written = [...grid.matchAll(/var<storage, read_write> (\w+)/g)].map((m) => m[1]!);
+  assert.deepEqual(written.sort(), ['bodies', 'deposits', 'memory', 'scene', 'vectors']);
+  // And a world's size is told from its canvas as `sizingFor` sets it.
+  assert.match(grid, new RegExp(`fn world_side\\(\\) -> f32 \\{ return sqrt\\(u\\.canvas_res\\.x \\* u\\.canvas_res\\.y\\) / ${BASE_CANVAS_DIM}\\.0; \\}`));
 });
 
 test('textures are sampled at an explicit level', () => {
@@ -98,13 +108,7 @@ test('textures are sampled at an explicit level', () => {
 test('the host and the shaders agree on sizes', () => {
   const lightView = host('lightView.ts');
   const solver = host('lightSolver.ts');
-  assert.match(lightView, new RegExp(`STATS_SIZE = ${constant(grid, 'STATS_WORDS')} \\* 4;`));
-  assert.match(lightView, new RegExp(`RANKS_SIZE = ${constant(grid, 'RANK_WORDS')} \\* 4;`));
-  assert.equal(constant(grid, 'RANK_WORDS'), 2 * (constant(grid, 'SIGNAL_BINS') + 1));
-  assert.equal(constant(grid, 'STAT_SURVEYED'), 2 * constant(grid, 'SIGNAL_BINS'));
   assert.equal(constant(lightView, 'DEPOSITS'), constant(grid, 'DEPOSITS'));
-  assert.equal(constant(lightView, 'SURVEYED'), constant(grid, 'SURVEYED'));
-  assert.match(grid, /@workgroup_size\(256\)\s*fn survey/);
   assert.match(grid, /@workgroup_size\(256\)\s*fn splat/);
   assert.equal(constant(lightView, 'SPLAT_WORKGROUP'), 256);
   assert.match(grid, /@workgroup_size\(8, 8\)\s*fn resolve/);

@@ -62,14 +62,14 @@ struct Params {
 }
 struct Frame {
     world : vec4i,   // x: 1 when the world wraps   yzw: reserved
-    // xy: radians of hue a pixel step turns in x and in y, in an average trail
+    // xy: radians of hue a pixel step turns in x and in y, in an ordinary trail
     // z: grain of the fog   w: reserved
     trail : vec4f,
     fog   : vec4f,   // xyz: as `fog_density` has it   w: reserved
 }
 
 @group(0) @binding(0) var<storage, read> scene : array<vec4f>;      // Y, C, extinction per world unit
-@group(0) @binding(1) var<storage, read> vectors : array<vec4f>;    // xy: the trail field, in average trails   zw: `facing`
+@group(0) @binding(1) var<storage, read> vectors : array<vec4f>;    // xy: the trail field, in ordinary trails   zw: `facing`
 @group(0) @binding(2) var<uniform> params : Params;
 @group(0) @binding(3) var<uniform> frame : Frame;
 @group(0) @binding(4) var<storage, read> cones : array<f32>;

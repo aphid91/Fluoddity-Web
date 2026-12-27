@@ -19,13 +19,13 @@ const SIGNAL_SATURATION: f32 = 0.8;
 // Offsets and what each lane means in physical units: lightUniforms.ts.
 struct LightUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    // xy: pan   z: zoom   w: how much of a new solve's population the ranks take up
+    // xy: pan   z: zoom   w: reserved
     camera     : vec4f,
     grid       : vec4i,   // xy: light grid size   z: entity count   w: color mode
     // x: haze, extinction per world unit   y: a particle's shadow, in widths of
     // itself   z: extinction of a solid wall   w: the selected cohort (< 0 none)
     medium     : vec4f,
-    // xy: reserved   z: glow of walls
+    // x: how many cohorts there can be   y: how many configs   z: glow of walls
     // w: sprite size
     look       : vec4f,
     // The two signals, SIGNAL_*, and how many bands each spans: x with y, z with w
@@ -90,16 +90,14 @@ fn particle_color(e: Entity, mode: i32, entry: vec4f) -> vec3f {
 //
 // So one band lights the highest, and minus one the lowest.
 //
-// MOST SIGNALS ARE RANKS: 0.7 means "higher than 70% of the population". Their
-// raw scales are arbitrary and differ from rule to rule, so no fixed cut would
-// mean the same twice. In ranks every band holds the same number of particles,
-// and Glow is the fraction that is lit whatever the signal. The ranks are found
-// from a histogram: `survey` and `measure` in lightGrid.wgsl. The rest are
-// spread evenly to begin with, or are places, where even spacing is the point.
+// EVERY SCALE IS FIXED. A signal is measured against constants, never against
+// what other particles are doing, so nothing on the far side of the world can
+// change who glows here. The price is that Glow is where the cut is and not how
+// many are lit: a quiet world can go dark, and an excited one light up whole.
 //
-// The including file declares what this reads: `ranks`, `canvas_texture`,
-// `light_texture`, `matter_texture`, `light_sampler`, and `on_light`: where in
-// those two a place in the world is.
+// The including file declares what this reads: `canvas_texture`, `light_texture`,
+// `matter_texture`, `light_sampler`, and `on_light`: where in the last two a place
+// in the world is.
 // ---------------------------------------------------------------------------
 
 // In step with `DROPDOWN_MODES.lightSignal`.
@@ -120,22 +118,28 @@ const SIGNAL_Y : i32 = 13;
 const SIGNAL_CONFIG : i32 = 14;
 const SIGNAL_RANDOM : i32 = 15;
 
-// Bins over a signal's range, and a table one longer: `ranks[k]` is the fraction
-// of the population below bin k. One table per signal, end to end.
-const SIGNAL_BINS : i32 = 256;
-const RANK_WORDS : i32 = 514;
+// What is middling for the signals that have no natural range: `level` makes 0.5 of
+// it. Medians over the presets, in a world of size 1. See docs/ARCHITECTURE.md.
+const TYPICAL_BRAIN : f32 = 3.4;
+const TYPICAL_SPEED : f32 = 0.001;
+const TYPICAL_TRAIL : f32 = 0.02;
+const TYPICAL_CROWDING : f32 = 30.0;
+const TYPICAL_LIGHT : f32 = 0.04;
+/// Light Received below this is none.
+const DARK : f32 = 0.0001;
 
-// A strength on a scale of 16 octaves, the faintest told apart from none being
-// 2^faintest.
-fn octaves(strength: f32, faintest: f32) -> f32 {
-    return clamp((log2(max(strength, 1e-30)) - faintest) / 16.0, 0.0, 1.0);
+/// A strength from nothing up, brought to 0..1 for good: 0 for none, 0.5 for a
+/// typical one, and towards 1 from there. `steepness` is how fast it gets there,
+/// and suits how much the strength varies.
+fn level(strength: f32, typical: f32, steepness: f32) -> f32 {
+    if (strength <= 0.0) { return 0.0; }
+    return 1.0 / (1.0 + pow(typical / strength, steepness));
 }
 
-fn is_ranked(signal: i32) -> bool {
-    return signal != SIGNAL_COHORT_SCATTERED && signal != SIGNAL_HEADING
-        && signal != SIGNAL_RADIUS && signal != SIGNAL_ANGLE && signal != SIGNAL_X
-        && signal != SIGNAL_Y && signal != SIGNAL_RANDOM;
-}
+/// The side of the world, against one of size 1. The same simulation in a bigger
+/// world moves by smaller steps and lays fainter trails, both in proportion.
+/// `sizingFor` in particleSystem/sizing.ts has the 1024.
+fn world_side() -> f32 { return sqrt(u.canvas_res.x * u.canvas_res.y) / 1024.0; }
 
 /// A direction, in turns.
 fn turn_of(v: vec2f) -> f32 { return fract(atan2(v.y, v.x) / (2.0 * PI)); }
@@ -144,8 +148,8 @@ fn turn_of(v: vec2f) -> f32 { return fract(atan2(v.y, v.x) / (2.0 * PI)); }
 /// where a float would run out of digits.
 fn lot(index: u32) -> f32 { return f32((index * 2654435769u) >> 8u) / 16777216.0; }
 
-/// A signal on its own 0..1 scale, before ranking.
-fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
+/// A signal, on its own fixed 0..1 scale.
+fn signal_value(signal: i32, e: Entity, index: u32) -> f32 {
     let brain = e_col_params(e).x;
     let cohort = e_col_params(e).y;
     let uv = world_to_uv(e_pos(e), u.canvas_res.xy);
@@ -163,9 +167,9 @@ fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
             }
             return 1.0 - sum - 1.5 * place;
         }
-        case SIGNAL_BRAIN: { return 0.5 + 0.5 * sign(brain) * octaves(abs(brain), -12.0); }
-        case SIGNAL_COHORT: { return (cohort + 0.5) / f32(SIGNAL_BINS); }
-        case SIGNAL_SPEED: { return octaves(length(e_vel(e)), -20.0); }
+        case SIGNAL_BRAIN: { return 0.5 + 0.5 * sign(brain) * level(abs(brain), TYPICAL_BRAIN, 1.0); }
+        case SIGNAL_COHORT: { return (cohort + 0.5) / u.look.x; }
+        case SIGNAL_SPEED: { return level(length(e_vel(e)) * world_side(), TYPICAL_SPEED, 1.0); }
         case SIGNAL_HEADING: { return turn_of(e_vel(e)); }
         case SIGNAL_ANGLE: { return turn_of(e_pos(e)); }
         case SIGNAL_FLOW: {
@@ -174,13 +178,20 @@ fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
         }
         case SIGNAL_TRAIL: {
             let flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy;
-            return octaves(length(flow) / CANVAS_VALUE_SCALE, -20.0);
+            return level(length(flow) * world_side() / CANVAS_VALUE_SCALE, TYPICAL_TRAIL, 1.0);
         }
         case SIGNAL_CROWDING: {
-            return octaves(textureSampleLevel(matter_texture, light_sampler, on_light(uv), 0.0).x, -3.0);
+            // Without the haze, and whatever Shadows is: how many particles, in widths
+            // of one to a world unit.
+            let matter = textureSampleLevel(matter_texture, light_sampler, on_light(uv), 0.0).x;
+            return level((matter - u.medium.x) / (max(u.medium.y, 1e-6) * world_side()),
+                         TYPICAL_CROWDING, 1.0);
         }
         case SIGNAL_LIGHT: {
-            return octaves(textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).a, -14.0);
+            let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).a;
+            // In the dark it goes by lot, or lamps lit by light could never start.
+            if (light < DARK) { return lot(index); }
+            return level(light, TYPICAL_LIGHT, 1.0);
         }
         case SIGNAL_RADIUS: {
             let half_extent = world_half_extent_from_res(u.canvas_res.xy);
@@ -188,30 +199,20 @@ fn raw_signal(signal: i32, e: Entity, index: u32) -> f32 {
         }
         case SIGNAL_X: { return uv.x; }
         case SIGNAL_Y: { return uv.y; }
-        case SIGNAL_CONFIG: { return (f32(e_config_index(e)) + 0.5) / f32(SIGNAL_BINS); }
+        case SIGNAL_CONFIG: { return (f32(e_config_index(e)) + 0.5) / u.look.y; }
         case SIGNAL_RANDOM: { return lot(index); }
-        default: { return octaves(abs(brain), -12.0); }
+        default: { return level(abs(brain), TYPICAL_BRAIN, 1.0); }
     }
 }
 
-/// Which of the two signals `k` is.
-fn signal_of(k: i32) -> i32 { return i32(select(u.signals.x, u.signals.z, k == 1)); }
-
-/// Signal `k` times its sensitivity.
-fn bands_crossed(k: i32, e: Entity, index: u32) -> f32 {
-    let sensitivity = select(u.signals.y, u.signals.w, k == 1);
+/// A signal times its sensitivity.
+fn bands_crossed(signal: f32, sensitivity: f32, e: Entity, index: u32) -> f32 {
     if (sensitivity == 0.0) { return 0.0; }
-    let signal = signal_of(k);
-    var value = raw_signal(signal, e, index);
-    if (is_ranked(signal)) {
-        // A crowd at zero is ranked by lot. If it all had one rank, a population in
-        // the dark could never be lit by its own darkness.
-        value = select(value * f32(SIGNAL_BINS), lot(index), value <= 0.0);
-        let at = min(value, f32(SIGNAL_BINS) - 0.5);
-        let bin = i32(at) + k * (SIGNAL_BINS + 1);
-        value = mix(ranks[bin], ranks[bin + 1], fract(at));
-    }
-    return sensitivity * value;
+    // Bands come round, so the very top of one is next to the bottom of another, and
+    // is half unlit. What is at the end of its scale is held far enough inside: a
+    // world in which everyone is as excited as can be is all lit.
+    let inside = 0.25 * min(u.bands.y, 1.0 - u.bands.y) / max(abs(sensitivity), 1.0);
+    return sensitivity * clamp(signal_value(i32(signal), e, index), inside, 1.0 - inside);
 }
 
 fn particle_glow(e: Entity, index: u32) -> f32 {
@@ -223,10 +224,11 @@ fn particle_glow(e: Entity, index: u32) -> f32 {
     var glow = 0.0;
     if (lit >= 1.0) { glow = 1.0; }
     else if (lit > 0.0) {
-        let phase = bands_crossed(0, e, index) + bands_crossed(1, e, index) + u.bands.x;
+        let phase = bands_crossed(u.signals.x, u.signals.y, e, index)
+            + bands_crossed(u.signals.z, u.signals.w, e, index) + u.bands.x;
         // How far from the middle of the lit stretch, going whichever way is nearer.
         let away = abs(fract(phase + 0.5 * lit + 0.5) - 0.5);
-        // The edge softens both ways by equal amounts, so Glow stays the average.
+        // The edge softens both ways by equal amounts, so Glow stays where the cut is.
         let soft = max(0.5 * u.bands.z * min(lit, 1.0 - lit), 1e-4);
         glow = 1.0 - smoothstep(0.5 * lit - soft, 0.5 * lit + soft, away);
     }
@@ -240,10 +242,3 @@ fn emitted(color: vec3f) -> vec3f {
     let s = sin(u.light.z) * u.light.w;
     return vec3f(yc.x, c * yc.y - s * yc.z, s * yc.y + c * yc.z);
 }
-
-// What the GPU knows about the population: the two signals' histograms, then these.
-const STAT_SURVEYED : i32 = 512;     // which signals the ranks are of; 0 for none yet
-const STAT_TRAIL_SUM : i32 = 513;    // fixed point
-const STAT_TRAIL_COUNT : i32 = 514;
-const STAT_TRAIL_MEAN : i32 = 515;   // f32 bits
-const STATS_WORDS : i32 = 516;

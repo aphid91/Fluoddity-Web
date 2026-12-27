@@ -1,8 +1,6 @@
 // Particles -> the grid the light solver reads, and the solver's result ->
 // textures the view samples.
 //
-//   survey   histograms of the signals that decide who glows
-//   measure  those histograms -> ranks, and an average trail
 //   splat    every particle adds its shadow, and its glow if it has one
 //   resolve  sums -> (source colour, extinction), and the trail field -> how it
 //            turns the light's hue
@@ -29,7 +27,6 @@
 // DEPOSITS per pixel: glow as (Y, Cx, Cy), shadow, then the way each lamp is
 // heading, times its Y. Fixed point, as WGSL has no float atomics.
 @group(0) @binding(2) var<storage, read_write> deposits : array<atomic<i32>>;
-@group(0) @binding(3) var<storage, read_write> stats : array<atomic<u32>, STATS_WORDS>;
 @group(0) @binding(4) var<storage, read_write> scene : array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> vectors : array<vec4f>;
 @group(0) @binding(6) var canvas_texture : texture_2d<f32>;
@@ -43,7 +40,6 @@
 // What the last solve left, for the signals that are about surroundings.
 @group(0) @binding(12) var light_texture : texture_2d<f32>;
 @group(0) @binding(13) var matter_texture : texture_2d<f32>;
-@group(0) @binding(14) var<storage, read_write> ranks : array<f32, RANK_WORDS>;
 // Per pixel, how bright it has been lately.
 @group(0) @binding(15) var<storage, read_write> memory : array<f32>;
 // Three per pixel: the colours of the matter in it, summed as `deposits` are.
@@ -68,36 +64,12 @@ const DEPOSIT_SCALE : f32 = 1024.0;
 // A deposit counts particles this wide, so that bigger ones weigh more and an
 // ordinary one weighs about 1.
 const ORDINARY_WIDTH : f32 = 1.0 / 256.0;
-// How many particles are surveyed, at most. In step with lightView.ts.
-const SURVEYED : u32 = 65536u;
-// The average trail is taken over at most 128 x 128 pixels, for the same reason,
-// which with the clamp keeps its sum in u32.
-const TRAIL_SAMPLES : i32 = 128;
-const TRAIL_SCALE : f32 = 1048576.0;
-const TRAIL_MAX : f32 = 0.1;
-// Trails fainter than this on average are a world that is mostly empty, and
-// scaling them up to ordinary strength would only be amplifying noise.
-const TRAIL_FLOOR : f32 = 0.0003;
+// What Hue Drag and Trail Fog call a trail of ordinary strength, in a world of size 1:
+// about what the presets average over the whole of theirs. A constant, so that trails
+// laid elsewhere cannot change what one does to the light here.
+const ORDINARY_TRAIL : f32 = 0.0004;
 // frameAssembly.wgsl's, so that a wall blocks light where it looks solid.
 const FIELD_OVERLAY_GAIN : f32 = 40.0;
-
-@compute @workgroup_size(256)
-fn survey(@builtin(global_invocation_id) gid: vec3u) {
-    let count = u32(u.grid.z);
-    if (gid.x >= min(count, SURVEYED)) { return; }
-    // One particle at random out of each stride. Every n-th would do if cohorts
-    // were not dealt out by index too.
-    let stride = max(1u, count / SURVEYED);
-    let index = gid.x * stride + ((gid.x * 2654435769u) >> 8u) % stride;
-    let e = load_entity(index);
-    if (e_is_dead(e)) { return; }
-    for (var k = 0; k < 2; k++) {
-        let signal = signal_of(k);
-        if (!is_ranked(signal)) { continue; }
-        let bin = min(i32(raw_signal(signal, e, index) * f32(SIGNAL_BINS)), SIGNAL_BINS - 1);
-        atomicAdd(&stats[k * SIGNAL_BINS + max(bin, 0)], 1u);
-    }
-}
 
 /// Where a particle falls between the four pixels around it.
 struct Place { corner : vec2f, f : vec2f, }
@@ -163,41 +135,6 @@ fn splat(@builtin(global_invocation_id) gid: vec3u) {
     }
 }
 
-@compute @workgroup_size(1)
-fn measure() {
-    // Followed slowly, as an eye adjusts: a population that grows excited all at
-    // once flares before its ranks catch up with it. But a signal newly chosen
-    // has no past to be eased from.
-    let surveyed = 1u + u32(signal_of(0)) + 64u * u32(signal_of(1));
-    let before = atomicExchange(&stats[STAT_SURVEYED], surveyed);
-    for (var k = 0; k < 2; k++) {
-        // Nor is Light Received, which lags already (see `memory`): two delays in
-        // one loop, and the whole population pulses together.
-        let ease = select(1.0, u.camera.w, before == surveyed && signal_of(k) != SIGNAL_LIGHT);
-        var counts : array<f32, SIGNAL_BINS>;
-        var total = 0.0;
-        for (var i = 0; i < SIGNAL_BINS; i++) {
-            counts[i] = f32(atomicExchange(&stats[k * SIGNAL_BINS + i], 0u));
-            total += counts[i];
-        }
-        if (total == 0.0) { continue; }
-        var below = 0.0;
-        let table = k * (SIGNAL_BINS + 1);
-        for (var i = 0; i <= SIGNAL_BINS; i++) {
-            ranks[table + i] = mix(ranks[table + i], below / total, ease);
-            if (i < SIGNAL_BINS) { below += counts[i]; }
-        }
-    }
-
-    let sum = f32(atomicExchange(&stats[STAT_TRAIL_SUM], 0u)) / TRAIL_SCALE;
-    let count = atomicExchange(&stats[STAT_TRAIL_COUNT], 0u);
-    if (count == 0u) { return; }
-    let mean = bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN]));
-    // Exactly zero is a buffer nobody has written yet.
-    let eased = mix(mean, sum / f32(count), select(u.camera.w, 1.0, mean == 0.0));
-    atomicStore(&stats[STAT_TRAIL_MEAN], bitcast<u32>(eased));
-}
-
 @compute @workgroup_size(8, 8)
 fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     if (any(vec2i(gid.xy) >= u.grid.xy)) { return; }
@@ -261,15 +198,7 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     flow /= CANVAS_VALUE_SCALE;
-    let every = max(vec2i(1), u.grid.xy / TRAIL_SAMPLES);
-    if (all(vec2i(gid.xy) % every == vec2i(0))) {
-        atomicAdd(&stats[STAT_TRAIL_SUM], u32(min(length(flow), TRAIL_MAX) * TRAIL_SCALE));
-        atomicAdd(&stats[STAT_TRAIL_COUNT], 1u);
-    }
-    // Trail strength differs tenfold between presets, so Hue Drag and Trail Fog are in
-    // average trails: a setting then means about the same in every one.
-    let average = max(bitcast<f32>(atomicLoad(&stats[STAT_TRAIL_MEAN])), TRAIL_FLOOR);
-    vectors[i] = vec4f(flow / average, facing);
+    vectors[i] = vec4f(flow * world_side() / ORDINARY_TRAIL, facing);
     textureStore(matter_out, vec2i(gid.xy), vec4f(scene[i].w, 0.0, 0.0, 0.0));
 }
 
