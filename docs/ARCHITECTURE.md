@@ -1589,6 +1589,8 @@ nothing about the light, and the sprites are sharp however coarse it is.
 - **Light Received is a loop**: lamps change the light that chooses the lamps. What
   keeps it from strobing is that it reads a slow average (`memory`).
   And in the dark (`DARK`) it goes by lot, or a dark place could never light itself.
+  Lit by the dark (Fireflies), a world flashes for a dozen frames after a reset, dips
+  once and is steady; Glow then says how bright a place may be, not how many glow.
 - **Walls** painted in the strafe field are, at full Wall Opacity, as solid as the
   overlay shows them and whatever Shadows says. They are the field's `rg`, sampled
   on the grid, so a stroke thinner than a grid pixel lets some light by. The

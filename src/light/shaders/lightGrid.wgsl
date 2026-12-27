@@ -65,9 +65,9 @@ const DEPOSIT_SCALE : f32 = 1024.0;
 // ordinary one weighs about 1.
 const ORDINARY_WIDTH : f32 = 1.0 / 256.0;
 // What Hue Drag and Trail Fog call a trail of ordinary strength, in a world of size 1:
-// about what a preset with fairly strong trails averages over its whole canvas. A
+// about what presets average over the whole canvas, give or take a factor of three. A
 // constant, so that trails laid elsewhere cannot change what one does to the light here.
-const ORDINARY_TRAIL : f32 = 0.00022;
+const ORDINARY_TRAIL : f32 = 0.001;
 // frameAssembly.wgsl's, so that a wall blocks light where it looks solid.
 const FIELD_OVERLAY_GAIN : f32 = 40.0;
 

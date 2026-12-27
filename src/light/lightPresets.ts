@@ -66,7 +66,8 @@ export const BUILT_IN_PRESETS: readonly LightPreset[] = [
   builtIn('Fireflies', {
     lightSignal: 9,
     lightSensitivity: -1,
-    lightRatio: 0.12,
+    // Not how many: whoever has less light than about these lamps give settles there.
+    lightRatio: 0.65,
     lightSoftness: 0.6,
     lightStrength: 1.6,
     lightHaze: 1.2,
