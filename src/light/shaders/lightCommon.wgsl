@@ -119,11 +119,12 @@ const SIGNAL_CONFIG : i32 = 14;
 const SIGNAL_RANDOM : i32 = 15;
 
 // What is middling for the signals that have no natural range: `level` makes 0.5 of
-// it. Medians over the presets, in a world of size 1. See docs/ARCHITECTURE.md.
-const TYPICAL_BRAIN : f32 = 3.4;
-const TYPICAL_SPEED : f32 = 0.001;
-const TYPICAL_TRAIL : f32 = 0.02;
-const TYPICAL_CROWDING : f32 = 30.0;
+// it. Measured over thirteen presets, in a world of size 1. The brain's is below the
+// middle, so that the default Glow leaves none of them dark.
+const TYPICAL_BRAIN : f32 = 1.3;
+const TYPICAL_SPEED : f32 = 0.0005;
+const TYPICAL_TRAIL : f32 = 0.013;
+const TYPICAL_CROWDING : f32 = 38000.0;
 const TYPICAL_LIGHT : f32 = 0.04;
 /// Light Received below this is none.
 const DARK : f32 = 0.0001;
@@ -167,9 +168,9 @@ fn signal_value(signal: i32, e: Entity, index: u32) -> f32 {
             }
             return 1.0 - sum - 1.5 * place;
         }
-        case SIGNAL_BRAIN: { return 0.5 + 0.5 * sign(brain) * level(abs(brain), TYPICAL_BRAIN, 1.0); }
+        case SIGNAL_BRAIN: { return 0.5 + 0.5 * sign(brain) * level(abs(brain), TYPICAL_BRAIN, 1.8); }
         case SIGNAL_COHORT: { return (cohort + 0.5) / u.look.x; }
-        case SIGNAL_SPEED: { return level(length(e_vel(e)) * world_side(), TYPICAL_SPEED, 1.0); }
+        case SIGNAL_SPEED: { return level(length(e_vel(e)) * world_side(), TYPICAL_SPEED, 1.5); }
         case SIGNAL_HEADING: { return turn_of(e_vel(e)); }
         case SIGNAL_ANGLE: { return turn_of(e_pos(e)); }
         case SIGNAL_FLOW: {
@@ -178,14 +179,14 @@ fn signal_value(signal: i32, e: Entity, index: u32) -> f32 {
         }
         case SIGNAL_TRAIL: {
             let flow = textureSampleLevel(canvas_texture, light_sampler, uv, 0.0).xy;
-            return level(length(flow) * world_side() / CANVAS_VALUE_SCALE, TYPICAL_TRAIL, 1.0);
+            return level(length(flow) * world_side() / CANVAS_VALUE_SCALE, TYPICAL_TRAIL, 0.9);
         }
         case SIGNAL_CROWDING: {
             // Without the haze, and whatever Shadows is: how many particles, in widths
             // of one to a world unit.
             let matter = textureSampleLevel(matter_texture, light_sampler, on_light(uv), 0.0).x;
             return level((matter - u.medium.x) / (max(u.medium.y, 1e-6) * world_side()),
-                         TYPICAL_CROWDING, 1.0);
+                         TYPICAL_CROWDING, 1.2);
         }
         case SIGNAL_LIGHT: {
             let light = textureSampleLevel(light_texture, light_sampler, on_light(uv), 0.0).a;
@@ -201,7 +202,7 @@ fn signal_value(signal: i32, e: Entity, index: u32) -> f32 {
         case SIGNAL_Y: { return uv.y; }
         case SIGNAL_CONFIG: { return (f32(e_config_index(e)) + 0.5) / u.look.y; }
         case SIGNAL_RANDOM: { return lot(index); }
-        default: { return level(abs(brain), TYPICAL_BRAIN, 1.0); }
+        default: { return level(abs(brain), TYPICAL_BRAIN, 1.8); }
     }
 }
 
